@@ -248,21 +248,7 @@ overlay.invalidate()
 private fun showMythology(constellationName: String) {
 val c = StarData.constellationByName(constellationName) ?: return
 AlertDialog.Builder(this)
-.setTitle("
-𝑐
-.
-𝑘
-𝑜
-𝑟
-𝑒
-𝑎
-𝑛
-𝑁
-𝑎
-𝑚
-𝑒
-(
-c.koreanName({c.name})")
+.setTitle(c.koreanName + " (" + c.name + ")")
 .setMessage(c.mythology)
 .setPositiveButton("닫기", null)
 .show()

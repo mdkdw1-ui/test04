@@ -33,6 +33,11 @@ private lateinit var permissionOverlay: LinearLayout
 private lateinit var permissionText: TextView
 private lateinit var calibLabel: TextView
 private lateinit var nightModeBtn: Button
+private lateinit var hudInfo: TextView
+private lateinit var hudClock: TextView
+private lateinit var mythCard: LinearLayout
+private var lastLat = 0.0
+private var lastLon = 0.0
 
 private var sensorHelper: SensorHelper? = null
 private var locationManager: LocationManager? = null
@@ -82,6 +87,9 @@ permissionOverlay = findViewById(R.id.permissionOverlay)
 permissionText = findViewById(R.id.permissionText)
 calibLabel = findViewById(R.id.calibLabel)
 nightModeBtn = findViewById(R.id.nightModeBtn)
+hudInfo = findViewById(R.id.hudInfo)
+hudClock = findViewById(R.id.hudClock)
+mythCard = findViewById(R.id.mythCard)
 
 val root = findViewById<View>(R.id.rootLayout)
 ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
@@ -93,6 +101,21 @@ insets
 }
 
 overlay.onConstellationTapped = { name -> showMythology(name) }
+overlay.onHudChanged = { az, alt, visible, nearest -> updateHud(az, alt, visible, nearest) }
+findViewById<Button>(R.id.mythCloseBtn).setOnClickListener { mythCard.visibility = View.GONE }
+findViewById<Button>(R.id.listBtn).setOnClickListener { showConstellationList() }
+val labelBtn = findViewById<Button>(R.id.labelBtn)
+labelBtn.setOnClickListener {
+overlay.showLabels = !overlay.showLabels
+labelBtn.text = if (overlay.showLabels) "이름 끄기" else "이름 켜기"
+overlay.invalidate()
+}
+val lineBtn = findViewById<Button>(R.id.lineBtn)
+lineBtn.setOnClickListener {
+overlay.showLines = !overlay.showLines
+lineBtn.text = if (overlay.showLines) "선 끄기" else "선 켜기"
+overlay.invalidate()
+}
 
 findViewById<Button>(R.id.permissionBtn).setOnClickListener {
 if (!hasCameraPermission()) {
@@ -239,6 +262,8 @@ if (loc != null) updateLocation(loc)
 }
 
 private fun updateLocation(location: Location) {
+lastLat = location.latitude
+lastLon = location.longitude
 overlay.lat = location.latitude
 overlay.lon = location.longitude
 overlay.hasLocation = true
@@ -247,10 +272,56 @@ overlay.invalidate()
 
 private fun showMythology(constellationName: String) {
 val c = StarData.constellationByName(constellationName) ?: return
+findViewById<TextView>(R.id.mythTitle).text = "✦ " + c.koreanName + " (" + c.name + ")"
+val members = StarData.stars.filter { it.constellation == c.name }
+val brightest = members.minByOrNull { it.mag }
+findViewById<TextView>(R.id.mythMeta).text =
+"구성 별 " + members.size + "개" + (brightest?.let { " · 가장 밝은 별 " + it.name + " (" + it.mag + "등급)" } ?: "")
+findViewById<TextView>(R.id.mythBody).text = c.mythology
+mythCard.visibility = View.VISIBLE
+}
+
+private fun showConstellationList() {
+val now = System.currentTimeMillis()
+val items = StarData.constellations.map { c ->
+val members = StarData.stars.filter { it.constellation == c.name }
+val ra = members.map { it.raHours }.average()
+val dec = members.map { it.decDeg }.average()
+val aa = if (overlay.hasLocation) Astronomy.computeAltAz(ra, dec, lastLat, lastLon, now) else Pair(-99.0, 0.0)
+Triple(c, aa.first, aa.second)
+}.sortedByDescending { it.second }
+val labels = items.map { (c, alt, az) ->
+val state = if (!overlay.hasLocation) "위치 확인 중"
+else if (alt > 0) String.format("고도 %.0f° · %s쪽", alt, compassName(az))
+else "지금은 지평선 아래"
+c.koreanName + "  —  " + state
+}.toTypedArray()
 AlertDialog.Builder(this)
-.setTitle(c.koreanName + " (" + c.name + ")")
-.setMessage(c.mythology)
-.setPositiveButton("닫기", null)
+.setTitle("별자리 목록 (지금 잘 보이는 순)")
+.setItems(labels) { _, which ->
+val c = items[which].first
+overlay.selectedConstellation = c.name
+showMythology(c.name)
+overlay.invalidate()
+}
+.setNegativeButton("닫기", null)
 .show()
+}
+
+private fun compassName(az: Double): String {
+val names = arrayOf("북", "북동", "동", "남동", "남", "남서", "서", "북서")
+val idx = (((az + 22.5) % 360) / 45).toInt()
+return names[idx]
+}
+
+private fun updateHud(az: Float, alt: Float, visible: Int, nearest: String?) {
+val cal = java.util.Calendar.getInstance()
+hudClock.text = String.format("%02d:%02d", cal.get(java.util.Calendar.HOUR_OF_DAY), cal.get(java.util.Calendar.MINUTE))
+val loc = if (overlay.hasLocation) String.format("위도 %.3f · 경도 %.3f", lastLat, lastLon) else "위치 확인 중"
+hudInfo.text = String.format(
+"%s쪽 %.0f° · 고도 %.0f°\n화면 안 별자리 %d개%s\n%s",
+compassName(az.toDouble()), az, alt, visible,
+if (nearest != null) " · 가장 가까운 별자리 " + nearest else "", loc
+)
 }
 }

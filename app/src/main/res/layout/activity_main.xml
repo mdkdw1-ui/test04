@@ -1,16 +1,35 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:id="@+id/rootLayout"
-    android:layout_width="match_parent"
-    android:layout_height="match_parent"
-    android:gravity="center"
-    android:orientation="vertical"
-    android:padding="24dp">
 
-    <TextView
-        android:id="@+id/titleText"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:text="별자리 카메라"
-        android:textAppearance="?attr/textAppearanceHeadlineMedium" />
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/rootLayout" android:layout_width="match_parent" android:layout_height="match_parent" android:background="#000000">
+
+<androidx.camera.view.PreviewView
+android:id="@+id/previewView"
+android:layout_width="match_parent"
+android:layout_height="match_parent" />
+
+<com.dsa.test04.StarOverlayView
+android:id="@+id/starOverlay"
+android:layout_width="match_parent"
+android:layout_height="match_parent" />
+
+<LinearLayout android:id="@+id/topBar" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_gravity="top" android:gravity="end" android:orientation="horizontal" android:padding="12dp">
+
+<Button android:id="@+id/nightModeBtn" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="야간 모드" />
+
+<Button android:id="@+id/resetCalibBtn" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="8dp" android:text="보정 초기화" />
 </LinearLayout>
+
+<LinearLayout android:id="@+id/bottomBar" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_gravity="bottom" android:background="#66000000" android:orientation="vertical" android:padding="16dp">
+
+<TextView android:id="@+id/calibLabel" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="방위각 보정: 0.0°" android:textColor="#FFFFFF" />
+
+<SeekBar android:id="@+id/calibSeek" android:layout_width="match_parent" android:layout_height="wrap_content" android:max="600" android:progress="300" />
+</LinearLayout>
+
+<LinearLayout android:id="@+id/permissionOverlay" android:layout_width="match_parent" android:layout_height="match_parent" android:background="#CC000000" android:gravity="center" android:orientation="vertical" android:padding="24dp" android:visibility="gone">
+
+<TextView android:id="@+id/permissionText" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="권한이 필요합니다." android:textColor="#FFFFFF" />
+
+<Button android:id="@+id/permissionBtn" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="16dp" android:text="권한 요청" />
+</LinearLayout>
+</FrameLayout>

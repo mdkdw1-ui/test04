@@ -7,301 +7,760 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PointF
 import android.graphics.RectF
+import android.graphics.Typeface
 import android.util.AttributeSet
 import android.view.MotionEvent
 import android.view.View
+import kotlin.math.abs
+import kotlin.math.asin
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
+import kotlin.math.max
 import kotlin.math.sin
+
+data class HudState(
+    val azimuthDeg: Float,
+    val altitudeDeg: Float,
+    val visibleConstellations: Int,
+    val nearestName: String?,
+    val fovDeg: Double,
+    val visibleStars: Int
+)
 
 class StarOverlayView @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null
 ) : View(context, attrs) {
 
+    // ---------- 공개 상태 ----------
     var azimuth: Float = 0f
     var altitude: Float = 0f
     var roll: Float = 0f
     var azOffset: Float = 0f
     var nightMode: Boolean = false
-    var showLabels: Boolean = true
-    var showLines: Boolean = true
+        set(value) { field = value; invalidate() }
+    var showConstellationLines: Boolean = true
+    var showConstellationLabels: Boolean = true
+    var showStarNames: Boolean = true
+    var showPlanets: Boolean = true
+    var showMessier: Boolean = false
+    var messierAllMagnitudes: Boolean = false
+    var showMoon: Boolean = true
+    var showSun: Boolean = true
+    var showHorizon: Boolean = true
+    var showStars: Boolean = true
     var lat: Double = 0.0
     var lon: Double = 0.0
     var hasLocation: Boolean = false
+    var simTimeMs: Long = System.currentTimeMillis()
+        set(value) { field = value; invalidate() }
     var selectedConstellation: String? = null
-    var onConstellationTapped: ((String) -> Unit)? = null
-    var onHudChanged: ((az: Float, alt: Float, visible: Int, nearest: String?) -> Unit)? = null
+        set(value) { field = value; invalidate() }
+    var target: SkyObject? = null
+        set(value) { field = value; invalidate() }
+    var zoomFactor: Double = 1.0
+        set(value) {
+            field = value.coerceIn(MIN_ZOOM, MAX_ZOOM)
+            onZoomChanged?.invoke(currentHFovDeg())
+            invalidate()
+        }
 
-    private val hFovDeg = 65.0
-    private val constellationCenters = HashMap<String, PointF>()
-    private val constellationAltAz = HashMap<String, Pair<Double, Double>>()
-    private val starPoints = HashMap<String, PointF>()
-    private var lastHudSecond = -1L
+    var onObjectTapped: ((SkyObject) -> Unit)? = null
+    var onHudChanged: ((HudState) -> Unit)? = null
+    var onZoomChanged: ((Double) -> Unit)? = null
 
+    companion object {
+        const val MIN_ZOOM = 0.45
+        const val MAX_ZOOM = 1.85
+    }
+
+    // ---------- 캐시 ----------
+    private class ConstCache(val polys: List<DoubleArray>, val centerVec: DoubleArray)
+    private var starCacheRef: List<CatalogStar>? = null
+    private var starVecs: DoubleArray = DoubleArray(0)
+    private var constCacheRef: List<CatalogConstellation>? = null
+    private var constCache: Array<ConstCache> = emptyArray()
+    private var mesCacheRef: List<CatalogMessier>? = null
+    private var mesVecs: DoubleArray = DoubleArray(0)
+
+    private class Hit(val obj: SkyObject, val x: Float, val y: Float, val radiusPx: Float, val priority: Int)
+    private val hits = ArrayList<Hit>(160)
+
+    private var lastHudMs = 0L
+    private var lastHudAz = Float.NaN
+    private var lastHudAlt = Float.NaN
+
+    // ---------- 페인트 ----------
     private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
     }
-    private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-    private val starPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+    }
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textAlign = Paint.Align.CENTER
-        typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.BOLD)
+        typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+    }
+    private val smallTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textAlign = Paint.Align.LEFT
+        typeface = Typeface.create("sans-serif", Typeface.NORMAL)
     }
     private val pillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-    private val horizonPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeWidth = 2.5f
-    }
-    private val reticlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeWidth = 2f
-    }
+    private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val reticlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val targetPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
 
     init { isClickable = true }
 
     fun updateOrientation(az: Float, alt: Float, r: Float) {
-        azimuth = az; altitude = alt; roll = r; invalidate()
+        azimuth = az
+        altitude = alt
+        roll = r
+        invalidate()
     }
 
-    private fun project(az: Double, alt: Double, clamp: Boolean = false): PointF? {
+    fun currentHFovDeg(): Double {
+        val base = if (width > height && width > 0) 72.0 else 50.0
+        return base * zoomFactor
+    }
+
+    private fun nightColor(r: Int, g: Int, b: Int, a: Int = 255): Int {
+        if (!nightMode) return Color.argb(a, r, g, b)
+        val lum = (0.30 * r + 0.59 * g + 0.11 * b).toInt().coerceIn(0, 255)
+        val nr = (70 + lum * 0.72).toInt().coerceIn(0, 255)
+        val ng = (lum * 0.10).toInt().coerceIn(0, 40)
+        val nb = (lum * 0.10).toInt().coerceIn(0, 40)
+        return Color.argb(a, nr, ng, nb)
+    }
+
+    private fun ensureCaches() {
+        val starsList = CelestialData.stars
+        if (starCacheRef !== starsList) {
+            starCacheRef = starsList
+            val arr = DoubleArray(starsList.size * 3)
+            var i = 0
+            for (s in starsList) {
+                val v = Astronomy.unitVector(s.raDeg, s.decDeg)
+                arr[i] = v[0]; arr[i + 1] = v[1]; arr[i + 2] = v[2]
+                i += 3
+            }
+            starVecs = arr
+        }
+        val conList = CelestialData.constellations
+        if (constCacheRef !== conList) {
+            constCacheRef = conList
+            constCache = Array(conList.size) { idx ->
+                val c = conList[idx]
+                val polys = c.polylines.map { poly ->
+                    val flat = DoubleArray(poly.size * 3)
+                    var k = 0
+                    for ((ra, dec) in poly) {
+                        val v = Astronomy.unitVector(ra, dec)
+                        flat[k] = v[0]; flat[k + 1] = v[1]; flat[k + 2] = v[2]
+                        k += 3
+                    }
+                    flat
+                }
+                ConstCache(polys, Astronomy.unitVector(c.centerRaDeg, c.centerDecDeg))
+            }
+        }
+        val mesList = CelestialData.messier
+        if (mesCacheRef !== mesList) {
+            mesCacheRef = mesList
+            val arr = DoubleArray(mesList.size * 3)
+            var i = 0
+            for (m in mesList) {
+                val v = Astronomy.unitVector(m.raDeg, m.decDeg)
+                arr[i] = v[0]; arr[i + 1] = v[1]; arr[i + 2] = v[2]
+                i += 3
+            }
+            mesVecs = arr
+        }
+    }
+
+    /** 적경·적위(또는 이미 계산한 고도·방위각)를 화면 좌표로 투영. */
+    private fun projectAltAz(azDeg: Double, altDeg: Double, clamp: Boolean = false): PointF? {
         if (width == 0 || height == 0) return null
         val camAz = (azimuth + azOffset).toDouble()
         val camAlt = altitude.toDouble()
-        var dAz = az - camAz
+        var dAz = azDeg - camAz
         while (dAz > 180.0) dAz -= 360.0
         while (dAz < -180.0) dAz += 360.0
         val x = dAz * cos(Math.toRadians(camAlt))
-        val y = alt - camAlt
+        val y = altDeg - camAlt
         val rollRad = Math.toRadians(-roll.toDouble())
         var rx = x * cos(rollRad) - y * sin(rollRad)
         var ry = x * sin(rollRad) + y * cos(rollRad)
-        val vFovDeg = hFovDeg * height / width
-        if (!clamp && (Math.abs(rx) > hFovDeg / 2 + 4 || Math.abs(ry) > vFovDeg / 2 + 4)) return null
+        val hFov = currentHFovDeg()
+        val vFov = hFov * height / width
+        if (!clamp && (abs(rx) > hFov / 2 + 5 || abs(ry) > vFov / 2 + 5)) return null
         if (clamp) {
-            rx = rx.coerceIn(-hFovDeg / 2 + 6, hFovDeg / 2 - 6)
-            ry = ry.coerceIn(-vFovDeg / 2 + 6, vFovDeg / 2 - 6)
+            rx = rx.coerceIn(-hFov / 2 + 2, hFov / 2 - 2)
+            ry = ry.coerceIn(-vFov / 2 + 2, vFov / 2 - 2)
         }
-        val sx = (width / 2.0 + rx / hFovDeg * width).toFloat()
-        val sy = (height / 2.0 - ry / vFovDeg * height).toFloat()
+        val pxPerDegX = width / hFov
+        val pxPerDegY = height / vFov
+        val sx = (width / 2.0 + rx * pxPerDegX).toFloat()
+        val sy = (height / 2.0 - ry * pxPerDegY).toFloat()
         return PointF(sx, sy)
+    }
+
+    /** 할당 없이 회전행렬에서 고도만 계산(프레임마다 수천 개 별을 처리하기 위한 최적화). */
+    private fun altFromMatrix(m: DoubleArray, vx: Double, vy: Double, vz: Double): Double {
+        val up = m[6] * vx + m[7] * vy + m[8] * vz
+        return asin(up.coerceIn(-1.0, 1.0)) * Astronomy.RAD
+    }
+
+    /** 할당 없이 회전행렬에서 방위각만 계산. */
+    private fun azFromMatrix(m: DoubleArray, vx: Double, vy: Double, vz: Double): Double {
+        val e = m[0] * vx + m[1] * vy + m[2] * vz
+        val n = m[3] * vx + m[4] * vy + m[5] * vz
+        var a = atan2(e, n) * Astronomy.RAD
+        if (a < 0) a += 360.0
+        return a
     }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        constellationCenters.clear(); starPoints.clear(); constellationAltAz.clear()
         val density = resources.displayMetrics.density
         if (width == 0 || height == 0) return
+        hits.clear()
+
+        if (!CelestialData.isLoaded()) {
+            drawCenterMessage(canvas, "천체 카탈로그를 준비하는 중입니다", density)
+            return
+        }
+        ensureCaches()
+
+        val now = simTimeMs
+        val m = if (hasLocation) Astronomy.equatorialToHorizontalMatrix(now, lat, lon) else null
 
         drawHorizon(canvas, density)
         drawReticle(canvas, density)
 
-        if (!hasLocation) {
+        if (!hasLocation || m == null) {
             drawCenterMessage(canvas, "위치를 확인하는 중입니다", density)
             return
         }
 
-        val now = System.currentTimeMillis()
-        for (star in StarData.stars) {
-            val altAz = Astronomy.computeAltAz(star.raHours, star.decDeg, lat, lon, now)
-            if (altAz.first < -5.0) continue
-            val p = project(altAz.second, altAz.first) ?: continue
-            starPoints[star.name] = p
-        }
-
-        var visibleCount = 0
+        // 1) 별자리 선 (+중심 계산)
+        var visibleConstellations = 0
         var nearestName: String? = null
         var nearestDist = Double.MAX_VALUE
         val camAz = (azimuth + azOffset).toDouble()
+        val camAlt = altitude.toDouble()
+        val selected = selectedConstellation
 
-        for (c in StarData.constellations) {
-            // 별자리 중심(평균 적경/적위) 고도·방위
-            val memberStars = StarData.stars.filter { it.constellation == c.name }
-            if (memberStars.isNotEmpty()) {
-                val ra = memberStars.map { it.raHours }.average()
-                val dec = memberStars.map { it.decDeg }.average()
-                val aa = Astronomy.computeAltAz(ra, dec, lat, lon, now)
-                constellationAltAz[c.name] = aa
-                var dAz = aa.second - camAz
-                while (dAz > 180) dAz -= 360; while (dAz < -180) dAz += 360
-                val dist = hypot(dAz, aa.first - altitude)
-                if (aa.first > 0 && dist < nearestDist) { nearestDist = dist; nearestName = c.koreanName }
-            }
+        for (ci in CelestialData.constellations.indices) {
+            val c = CelestialData.constellations[ci]
+            val cache = constCache[ci]
+            var anyVisible = false
+            val isSel = c.id == selected
+            val lineColor = constellationColor(isSel)
 
-            val pts = c.lines.flatMap { listOf(it.first, it.second) }.distinct()
-                .mapNotNull { starPoints[it] }
-            if (pts.size < 2) continue
-            visibleCount++
-            val selected = c.name == selectedConstellation
-            val color = constellationColor(selected)
-
-            if (showLines) {
-                // 글로우 라인 + 본선
-                linePaint.color = Color.argb(if (selected) 90 else 45, Color.red(color), Color.green(color), Color.blue(color))
-                linePaint.strokeWidth = (if (selected) 9f else 6f) * density * 0.6f
-                for (line in c.lines) {
-                    val p1 = starPoints[line.first] ?: continue
-                    val p2 = starPoints[line.second] ?: continue
-                    canvas.drawLine(p1.x, p1.y, p2.x, p2.y, linePaint)
-                }
-                linePaint.color = color
-                linePaint.strokeWidth = (if (selected) 3.2f else 2f) * density * 0.7f
-                for (line in c.lines) {
-                    val p1 = starPoints[line.first] ?: continue
-                    val p2 = starPoints[line.second] ?: continue
-                    canvas.drawLine(p1.x, p1.y, p2.x, p2.y, linePaint)
+            if (showConstellationLines) {
+                for (poly in cache.polys) {
+                    val n = poly.size / 3
+                    var prev: PointF? = null
+                    for (vi in 0 until n) {
+                        val vx = poly[vi * 3]
+                        val vy = poly[vi * 3 + 1]
+                        val vz = poly[vi * 3 + 2]
+                        val vAlt = altFromMatrix(m, vx, vy, vz)
+                        val p = if (vAlt > -2.0) projectAltAz(azFromMatrix(m, vx, vy, vz), vAlt) else null
+                        if (p != null && prev != null) {
+                            if (!anyVisible) anyVisible = true
+                            // 글로우
+                            linePaint.color = Color.argb(if (isSel) 95 else (if (nightMode) 40 else 46), Color.red(lineColor), Color.green(lineColor), Color.blue(lineColor))
+                            linePaint.strokeWidth = (if (isSel) 7.5f else 5.5f) * density
+                            canvas.drawLine(prev.x, prev.y, p.x, p.y, linePaint)
+                            // 본선
+                            linePaint.color = lineColor
+                            linePaint.strokeWidth = (if (isSel) 2.6f else 1.5f) * density
+                            canvas.drawLine(prev.x, prev.y, p.x, p.y, linePaint)
+                        }
+                        prev = p
+                    }
                 }
             }
 
-            val cx = pts.map { it.x }.average().toFloat()
-            val cy = pts.map { it.y }.average().toFloat()
-            constellationCenters[c.name] = PointF(cx, cy)
-            if (showLabels) drawLabel(canvas, c.koreanName, cx, cy - 18f * density, color, selected, density)
+            // 중심 라벨
+            val cVx = cache.centerVec[0]
+            val cVy = cache.centerVec[1]
+            val cVz = cache.centerVec[2]
+            val cAlt = altFromMatrix(m, cVx, cVy, cVz)
+            val cAz = azFromMatrix(m, cVx, cVy, cVz)
+            if (cAlt > 0.0) {
+                var dAz = cAz - camAz
+                while (dAz > 180) dAz -= 360.0
+                while (dAz < -180) dAz += 360.0
+                val dist = hypot(dAz * cos(Math.toRadians(camAlt)), cAlt - camAlt)
+                if (dist < nearestDist) {
+                    nearestDist = dist
+                    nearestName = c.koreanName
+                }
+                val cp = projectAltAz(cAz, cAlt)
+                if (cp != null) {
+                    anyVisible = true
+                    if (showConstellationLabels) {
+                        drawPillLabel(canvas, c.koreanName, cp.x, cp.y, lineColor, isSel, density)
+                        hits.add(Hit(
+                            SkyObject(SkyKind.CONSTELLATION, c.id, c.koreanName, c.latinName),
+                            cp.x, cp.y, 62f * density, 1
+                        ))
+                    }
+                }
+            }
+            if (anyVisible) visibleConstellations++
         }
 
-        // 별 (글로우 + 코어 + 밝은 별 십자 광채)
-        for (star in StarData.stars) {
-            val p = starPoints[star.name] ?: continue
-            val base = (6.0 - star.mag).coerceIn(1.0, 6.0).toFloat()
-            val radius = base * 1.5f * density * 0.75f
-            val alpha = when {
-                star.mag < 1.5 -> 255; star.mag < 2.5 -> 225; star.mag < 3.5 -> 180; else -> 130
-            }
-            val r = if (nightMode) 255 else 255
-            val g = if (nightMode) 110 else 248
-            val b = if (nightMode) 110 else 230
-            glowPaint.color = Color.argb(alpha / 4, r, g, b)
-            canvas.drawCircle(p.x, p.y, radius * 3.2f, glowPaint)
-            starPaint.color = Color.argb(alpha, r, g, b)
-            canvas.drawCircle(p.x, p.y, radius, starPaint)
-            if (star.mag < 1.6) {
-                linePaint.color = Color.argb(110, r, g, b)
-                linePaint.strokeWidth = 1.4f * density * 0.6f
-                val s = radius * 4.5f
-                canvas.drawLine(p.x - s, p.y, p.x + s, p.y, linePaint)
-                canvas.drawLine(p.x, p.y - s, p.x, p.y + s, linePaint)
+        // 2) 메시에 딥스카이
+        if (showMessier) {
+            for (mi in CelestialData.messier.indices) {
+                val obj = CelestialData.messier[mi]
+                if (!messierAllMagnitudes && obj.mag > 7.5) continue
+                val vx = mesVecs[mi * 3]
+                val vy = mesVecs[mi * 3 + 1]
+                val vz = mesVecs[mi * 3 + 2]
+                val mAlt = altFromMatrix(m, vx, vy, vz)
+                if (mAlt <= 0.0) continue
+                val p = projectAltAz(azFromMatrix(m, vx, vy, vz), mAlt) ?: continue
+                val col = nightColor(255, 170, 230)
+                val s = 5.5f * density
+                val path = Path()
+                path.moveTo(p.x, p.y - s); path.lineTo(p.x + s, p.y)
+                path.lineTo(p.x, p.y + s); path.lineTo(p.x - s, p.y); path.close()
+                glowPaint.color = Color.argb(60, Color.red(col), Color.green(col), Color.blue(col))
+                canvas.drawCircle(p.x, p.y, s * 2.6f, glowPaint)
+                strokePaint.color = col
+                strokePaint.strokeWidth = 1.4f * density
+                canvas.drawPath(path, strokePaint)
+                val label = if (currentHFovDeg() < 46.0) "${obj.id} ${obj.koreanName}" else obj.id
+                smallTextPaint.textSize = 10.5f * density
+                smallTextPaint.color = col
+                canvas.drawText(label, p.x + s * 1.6f, p.y - s * 1.2f, smallTextPaint)
+                hits.add(Hit(SkyObject(SkyKind.MESSIER, obj.id, "${obj.id} ${obj.koreanName}", obj.englishName), p.x, p.y, 34f * density, 4))
             }
         }
 
-        drawGuideArrow(canvas, density)
+        // 3) 별
+        var visibleStars = 0
+        if (showStars) {
+            val stars = CelestialData.stars
+            val hFov = currentHFovDeg()
+            for (si in stars.indices) {
+                val star = stars[si]
+                val vx = starVecs[si * 3]
+                val vy = starVecs[si * 3 + 1]
+                val vz = starVecs[si * 3 + 2]
+                val sAlt = altFromMatrix(m, vx, vy, vz)
+                if (sAlt < -1.0) continue
+                val p = projectAltAz(azFromMatrix(m, vx, vy, vz), sAlt) ?: continue
+                visibleStars++
+                val radius = Astronomy.starRadius(star.mag).toFloat() * density * 0.95f
+                val alpha = when {
+                    star.mag < 1.5 -> 255
+                    star.mag < 2.5 -> 232
+                    star.mag < 3.5 -> 190
+                    star.mag < 4.5 -> 150
+                    else -> 115
+                }
+                val cr = if (nightMode) 255 else 228
+                val cg = if (nightMode) 70 else 236
+                val cb = if (nightMode) 70 else 255
 
-        val sec = now / 500
-        if (sec != lastHudSecond) {
-            lastHudSecond = sec
-            onHudChanged?.invoke((azimuth + azOffset + 360f) % 360f, altitude, visibleCount, nearestName)
+                if (star.mag < 3.2) {
+                    glowPaint.color = Color.argb(alpha / 4, cr, cg, cb)
+                    canvas.drawCircle(p.x, p.y, radius * 3.0f, glowPaint)
+                }
+                fillPaint.color = Color.argb(alpha, cr, cg, cb)
+                canvas.drawCircle(p.x, p.y, radius, fillPaint)
+
+                if (star.mag < 1.6) {
+                    strokePaint.color = Color.argb(120, cr, cg, cb)
+                    strokePaint.strokeWidth = 1.1f * density
+                    val s = radius * 4.4f
+                    canvas.drawLine(p.x - s, p.y, p.x + s, p.y, strokePaint)
+                    canvas.drawLine(p.x, p.y - s, p.x, p.y + s, strokePaint)
+                }
+
+                if (star.hasName) {
+                    val showName = showStarNames && (
+                        star.mag < 1.7 ||
+                            (star.mag < 2.7 && hFov < 58.0) ||
+                            (star.mag < 3.6 && hFov < 42.0)
+                        )
+                    if (showName) {
+                        smallTextPaint.textSize = (if (star.mag < 1.5) 11.5f else 10f) * density
+                        smallTextPaint.color = nightColor(200, 222, 255, if (star.mag < 1.5) 235 else 190)
+                        canvas.drawText(star.displayName, p.x + radius + 3.5f * density, p.y + radius + 8f * density, smallTextPaint)
+                    }
+                }
+                if (star.hasName && star.mag <= 3.8) {
+                    hits.add(Hit(SkyObject(SkyKind.STAR, star.hip.toString(), star.displayName.ifBlank { star.enName }, star.enName), p.x, p.y, 34f * density, 3))
+                }
+            }
+        }
+
+        // 4) 태양·달·행성
+        if (showSun) {
+            val sun = SolarSystem.sunEquatorial(now)
+            val aa = Astronomy.altAzOf(sun.raDeg, sun.decDeg, lat, lon, now)
+            if (aa.altitudeDeg > -4.0) {
+                val p = projectAltAz(aa.azimuthDeg, aa.altitudeDeg)
+                if (p != null) {
+                    val col = nightColor(255, 214, 120)
+                    glowPaint.color = Color.argb(70, Color.red(col), Color.green(col), Color.blue(col))
+                    canvas.drawCircle(p.x, p.y, 24f * density, glowPaint)
+                    fillPaint.color = col
+                    canvas.drawCircle(p.x, p.y, 9f * density, fillPaint)
+                    drawPillLabel(canvas, "☀ 태양", p.x, p.y - 28f * density, col, false, density)
+                    if (aa.altitudeDeg > 0.0) {
+                        hits.add(Hit(SkyObject(SkyKind.SUN, "sun", "태양"), p.x, p.y, 36f * density, 5))
+                    }
+                }
+            }
+        }
+        if (showMoon) {
+            val mi = SolarSystem.moonInfo(now)
+            val aa = Astronomy.altAzOf(mi.raDeg, mi.decDeg, lat, lon, now)
+            if (aa.altitudeDeg > -2.0) {
+                val p = projectAltAz(aa.azimuthDeg, aa.altitudeDeg)
+                if (p != null) {
+                    drawMoonDisc(canvas, p.x, p.y, 13f * density, mi.illumination.toFloat(), mi.waxing, density)
+                    drawPillLabel(canvas, "달 ${(mi.illumination * 100).toInt()}%", p.x, p.y - 30f * density, moonLabelColor(), false, density)
+                    hits.add(Hit(SkyObject(SkyKind.MOON, "moon", "달 (Moon)"), p.x, p.y, 38f * density, 5))
+                }
+            }
+        }
+        if (showPlanets) {
+            val planetColors = mapOf(
+                "mer" to intArrayOf(200, 200, 190),
+                "ven" to intArrayOf(255, 245, 210),
+                "mar" to intArrayOf(255, 140, 90),
+                "jup" to intArrayOf(255, 205, 130),
+                "sat" to intArrayOf(245, 220, 150),
+                "ura" to intArrayOf(150, 230, 235),
+                "nep" to intArrayOf(120, 160, 255),
+                "plu" to intArrayOf(210, 170, 140)
+            )
+            for (planet in SolarSystem.planets(now)) {
+                val aa = Astronomy.altAzOf(planet.raDeg, planet.decDeg, lat, lon, now)
+                if (aa.altitudeDeg <= -1.0) continue
+                val p = projectAltAz(aa.azimuthDeg, aa.altitudeDeg) ?: continue
+                val rgb = planetColors[planet.id] ?: intArrayOf(255, 255, 255)
+                val col = nightColor(rgb[0], rgb[1], rgb[2])
+                val r = (if (planet.magnitude < 0.5) 7.5f else 5.5f) * density
+                glowPaint.color = Color.argb(70, Color.red(col), Color.green(col), Color.blue(col))
+                canvas.drawCircle(p.x, p.y, r * 2.8f, glowPaint)
+                fillPaint.color = col
+                canvas.drawCircle(p.x, p.y, r, fillPaint)
+                if (planet.id == "sat") {
+                    strokePaint.color = nightColor(245, 220, 150, 190)
+                    strokePaint.strokeWidth = 1.3f * density
+                    val rw = r * 2.2f
+                    canvas.drawOval(p.x - rw, p.y - r * 0.45f, p.x + rw, p.y + r * 0.45f, strokePaint)
+                }
+                drawPillLabel(canvas, "${planet.symbol} ${planet.koName}", p.x, p.y - 24f * density, col, false, density)
+                hits.add(Hit(SkyObject(SkyKind.PLANET, planet.id, planet.koName, planet.enName), p.x, p.y, 40f * density, 5))
+            }
+        }
+
+        // 5) 찾아가기 화살표 & 선택 강조
+        drawTargetGuide(canvas, density)
+
+        // 6) HUD 콜백
+        val t = System.currentTimeMillis()
+        val curAz = (azimuth + azOffset + 360f) % 360f
+        if (t - lastHudMs >= 220 || abs(curAz - lastHudAz) > 1.5f || abs(altitude - lastHudAlt) > 1.0f) {
+            lastHudMs = t
+            lastHudAz = curAz
+            lastHudAlt = altitude
+            onHudChanged?.invoke(HudState(curAz % 360f, altitude, visibleConstellations, nearestName, currentHFovDeg(), visibleStars))
         }
     }
 
-    private fun drawLabel(canvas: Canvas, text: String, cx: Float, cy: Float, color: Int, selected: Boolean, density: Float) {
-        textPaint.textSize = (if (selected) 17f else 15f) * density
-        val w = textPaint.measureText(text) + 22f * density
-        val h = 28f * density
+    private fun constellationColor(selected: Boolean): Int = if (nightMode) {
+        if (selected) nightColor(255, 170, 110) else nightColor(190, 90, 70)
+    } else {
+        if (selected) Color.rgb(255, 214, 110) else Color.rgb(120, 190, 255)
+    }
+
+    private fun moonLabelColor(): Int = nightColor(255, 240, 200)
+
+    private fun drawPillLabel(canvas: Canvas, text: String, cx: Float, cy: Float, color: Int, selected: Boolean, density: Float) {
+        textPaint.textSize = (if (selected) 16.5f else 13.5f) * density
+        val w = textPaint.measureText(text) + 24f * density
+        val h = (if (selected) 30f else 25f) * density
         val rect = RectF(cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2)
-        pillPaint.color = if (nightMode) Color.argb(165, 40, 4, 4) else Color.argb(150, 6, 12, 32)
+        pillPaint.style = Paint.Style.FILL
+        pillPaint.color = if (nightMode) Color.argb(175, 34, 4, 4) else Color.argb(150, 6, 12, 32)
         canvas.drawRoundRect(rect, h / 2, h / 2, pillPaint)
         pillPaint.style = Paint.Style.STROKE
-        pillPaint.strokeWidth = 1.2f * density
-        pillPaint.color = Color.argb(if (selected) 230 else 130, Color.red(color), Color.green(color), Color.blue(color))
+        pillPaint.strokeWidth = 1.1f * density
+        pillPaint.color = Color.argb(if (selected) 235 else 125, Color.red(color), Color.green(color), Color.blue(color))
         canvas.drawRoundRect(rect, h / 2, h / 2, pillPaint)
         pillPaint.style = Paint.Style.FILL
-        textPaint.color = if (selected) Color.rgb(255, 232, 170) else Color.WHITE
-        if (nightMode) textPaint.color = Color.rgb(255, 150, 150)
+        textPaint.color = if (nightMode) nightColor(255, 190, 170) else (if (selected) Color.rgb(255, 236, 180) else Color.WHITE)
         val baseline = cy - (textPaint.descent() + textPaint.ascent()) / 2
         canvas.drawText(text, cx, baseline, textPaint)
     }
 
     private fun drawHorizon(canvas: Canvas, density: Float) {
-        // 지평선(고도 0) + 방위 표시
-        val left = project((azimuth + azOffset - 40).toDouble(), 0.0) ?: return
-        val right = project((azimuth + azOffset + 40).toDouble(), 0.0) ?: return
-        horizonPaint.color = if (nightMode) Color.argb(140, 255, 90, 90) else Color.argb(120, 140, 200, 255)
-        canvas.drawLine(0f, left.y, width.toFloat(), right.y, horizonPaint)
-        val cardinals = listOf(0.0 to "북", 45.0 to "북동", 90.0 to "동", 135.0 to "남동",
-            180.0 to "남", 225.0 to "남서", 270.0 to "서", 315.0 to "북서")
-        textPaint.textSize = 14f * density
+        if (!showHorizon) return
+        if (abs(altitude) > 72f) return
+        val camAz = (azimuth + azOffset).toDouble()
+        val pts = ArrayList<PointF>(37)
+        var a = -90.0
+        while (a <= 90.0) {
+            val p = projectAltAz((camAz + a + 360.0) % 360.0, 0.0, clamp = true)
+            if (p != null) pts.add(p)
+            a += 5.0
+        }
+        if (pts.size < 2) return
+        // 지평선 아래 어두운 그라디언트
+        val path = Path()
+        path.moveTo(pts[0].x, pts[0].y)
+        for (i in 1 until pts.size) path.lineTo(pts[i].x, pts[i].y)
+        path.lineTo(pts[pts.size - 1].x, height.toFloat())
+        path.lineTo(pts[0].x, height.toFloat())
+        path.close()
+        fillPaint.color = if (nightMode) Color.argb(60, 30, 0, 0) else Color.argb(70, 2, 6, 18)
+        canvas.drawPath(path, fillPaint)
+
+        // 지평선 본선
+        linePaint.color = if (nightMode) Color.argb(150, 255, 80, 80) else Color.argb(140, 150, 205, 255)
+        linePaint.strokeWidth = 1.8f * density
+        for (i in 1 until pts.size) canvas.drawLine(pts[i - 1].x, pts[i - 1].y, pts[i].x, pts[i].y, linePaint)
+
+        // 방위 눈금
+        val cardinals = listOf(
+            0.0 to "북", 45.0 to "북동", 90.0 to "동", 135.0 to "남동",
+            180.0 to "남", 225.0 to "남서", 270.0 to "서", 315.0 to "북서"
+        )
+        textPaint.textSize = 13f * density
         for ((az, name) in cardinals) {
-            val p = project(az, 0.0) ?: continue
+            val p = projectAltAz(az, 0.0) ?: continue
             if (p.x < 0 || p.x > width) continue
-            textPaint.color = if (name == "북") Color.rgb(255, 210, 120) else Color.argb(210, 255, 255, 255)
-            if (nightMode) textPaint.color = Color.rgb(255, 140, 140)
-            canvas.drawText(name, p.x, p.y - 10f * density, textPaint)
-            canvas.drawLine(p.x, p.y - 4f * density, p.x, p.y + 8f * density, horizonPaint)
+            textPaint.color = if (name == "북") nightColor(255, 210, 120) else nightColor(225, 238, 255, 220)
+            canvas.drawText(name, p.x, p.y - 12f * density, textPaint)
+            linePaint.strokeWidth = 1.6f * density
+            canvas.drawLine(p.x, p.y - 5f * density, p.x, p.y + 8f * density, linePaint)
+        }
+        // 15도 보조 눈금
+        strokePaint.color = if (nightMode) Color.argb(90, 255, 80, 80) else Color.argb(90, 170, 215, 255)
+        strokePaint.strokeWidth = 1.1f * density
+        var tick = 0.0
+        while (tick < 360.0) {
+            if (tick % 45.0 != 0.0) {
+                val p = projectAltAz(tick, 0.0)
+                if (p != null && p.x in 0f..width.toFloat()) {
+                    canvas.drawLine(p.x, p.y - 3f * density, p.x, p.y + 5f * density, strokePaint)
+                }
+            }
+            tick += 15.0
         }
     }
 
     private fun drawReticle(canvas: Canvas, density: Float) {
-        val cx = width / 2f; val cy = height / 2f
-        reticlePaint.color = if (nightMode) Color.argb(150, 255, 110, 110) else Color.argb(130, 255, 255, 255)
-        canvas.drawCircle(cx, cy, 26f * density, reticlePaint)
-        canvas.drawLine(cx - 38f * density, cy, cx - 14f * density, cy, reticlePaint)
-        canvas.drawLine(cx + 14f * density, cy, cx + 38f * density, cy, reticlePaint)
-        canvas.drawLine(cx, cy - 38f * density, cx, cy - 14f * density, reticlePaint)
-        canvas.drawLine(cx, cy + 14f * density, cx, cy + 38f * density, reticlePaint)
+        val cx = width / 2f
+        val cy = height / 2f
+        reticlePaint.color = if (nightMode) Color.argb(150, 255, 90, 90) else Color.argb(125, 230, 240, 255)
+        reticlePaint.strokeWidth = 1.6f * density
+        canvas.drawCircle(cx, cy, 22f * density, reticlePaint)
+        canvas.drawLine(cx - 36f * density, cy, cx - 12f * density, cy, reticlePaint)
+        canvas.drawLine(cx + 12f * density, cy, cx + 36f * density, cy, reticlePaint)
+        canvas.drawLine(cx, cy - 36f * density, cx, cy - 12f * density, reticlePaint)
+        canvas.drawLine(cx, cy + 12f * density, cx, cy + 36f * density, reticlePaint)
     }
 
-    private fun drawGuideArrow(canvas: Canvas, density: Float) {
-        val sel = selectedConstellation ?: return
-        val aa = constellationAltAz[sel] ?: return
-        if (constellationCenters.containsKey(sel)) return // 이미 화면 안
-        val p = project(aa.second, aa.first, clamp = true) ?: return
-        val cx = width / 2f; val cy = height / 2f
-        val angle = atan2((p.y - cy).toDouble(), (p.x - cx).toDouble())
-        val ax = cx + (cos(angle) * 90 * density).toFloat()
-        val ay = cy + (sin(angle) * 90 * density).toFloat()
-        val color = constellationColor(true)
+    private fun drawMoonDisc(canvas: Canvas, cx: Float, cy: Float, r: Float, illum: Float, waxing: Boolean, density: Float) {
+        // 달 글로우
+        glowPaint.color = if (nightMode) Color.argb(60, 255, 120, 90) else Color.argb(55, 255, 245, 210)
+        canvas.drawCircle(cx, cy, r * 2.4f, glowPaint)
+        // 어두운 면
+        fillPaint.color = if (nightMode) Color.argb(180, 40, 8, 8) else Color.argb(190, 24, 30, 48)
+        canvas.drawCircle(cx, cy, r, fillPaint)
+        // 밝은 면 (위상)
+        canvas.save()
+        canvas.translate(cx, cy)
+        if (!waxing) canvas.scale(-1f, 1f)
+        val k = illum.coerceIn(0.001f, 0.999f)
+        val rx = r * abs(1f - 2f * k)
         val path = Path()
-        val s = 16f * density
-        path.moveTo(ax + (cos(angle) * s).toFloat(), ay + (sin(angle) * s).toFloat())
-        path.lineTo(ax + (cos(angle + 2.5) * s).toFloat(), ay + (sin(angle + 2.5) * s).toFloat())
-        path.lineTo(ax + (cos(angle - 2.5) * s).toFloat(), ay + (sin(angle - 2.5) * s).toFloat())
+        path.moveTo(0f, -r)
+        // 오른쪽 반원 (위 -> 오른쪽 -> 아래)
+        path.arcTo(RectF(-r, -r, r, r), -90f, 180f, false)
+        // 터미네이터 곡선 (아래 -> 위)
+        if (k < 0.5f) {
+            path.arcTo(RectF(-rx, -r, rx, r), 90f, -180f, false)
+        } else {
+            path.arcTo(RectF(-rx, -r, rx, r), 90f, 180f, false)
+        }
         path.close()
-        pillPaint.color = color
-        canvas.drawPath(path, pillPaint)
-        val name = StarData.constellationByName(sel)?.koreanName ?: return
-        drawLabel(canvas, "$name 쪽으로", ax, ay - 30f * density, color, true, density)
+        fillPaint.color = if (nightMode) nightColor(255, 236, 196) else Color.rgb(255, 248, 224)
+        canvas.drawPath(path, fillPaint)
+        canvas.restore()
+        // 외곽선
+        strokePaint.color = if (nightMode) Color.argb(160, 255, 120, 90) else Color.argb(120, 255, 250, 235)
+        strokePaint.strokeWidth = 1f * density
+        canvas.drawCircle(cx, cy, r, strokePaint)
+    }
+
+    private fun drawTargetGuide(canvas: Canvas, density: Float) {
+        val t = target ?: return
+        val aa = t.altAz(simTimeMs, lat, lon) ?: return
+        val name = t.primaryName
+        val col = nightColor(255, 214, 110)
+        val camAz = (azimuth + azOffset).toDouble()
+        val camAlt = altitude.toDouble()
+        val sep = Astronomy.angularSeparationDeg(camAlt, camAz, aa.altitudeDeg, aa.azimuthDeg)
+        val p = if (aa.altitudeDeg > -0.5) projectAltAz(aa.azimuthDeg, aa.altitudeDeg) else null
+        val dirText = buildString {
+            append(Astronomy.compassName(aa.azimuthDeg)).append("쪽 고도 ").append(Astronomy.formatAltitude(aa.altitudeDeg))
+            if (aa.altitudeDeg <= -0.5) append(" · 지평선 아래")
+        }
+
+        if (p != null) {
+            // 화면 안: 맥동 링 + 라벨
+            val pulse = (System.currentTimeMillis() % 1400L) / 1400f
+            val ringR = (26f + pulse * 10f) * density
+            targetPaint.color = Color.argb((200 * (1f - pulse)).toInt().coerceIn(30, 200), Color.red(col), Color.green(col), Color.blue(col))
+            targetPaint.strokeWidth = 2.2f * density
+            canvas.drawCircle(p.x, p.y, ringR, targetPaint)
+            targetPaint.color = col
+            targetPaint.strokeWidth = 2f * density
+            canvas.drawCircle(p.x, p.y, 18f * density, targetPaint)
+            val safeMargin = 90f * density
+            val labelX = p.x.coerceIn(minOf(safeMargin, width / 2f), maxOf(width - safeMargin, width / 2f))
+            val labelY = (p.y - 40f * density).coerceAtLeast(70f * density)
+            drawPillLabel(canvas, "$name · 화면 안 (${sep.toInt()}°)", labelX, labelY, col, true, density)
+        } else {
+            // 화면 밖: 중심 둘레 방향 화살표
+            var dAz = aa.azimuthDeg - camAz
+            while (dAz > 180) dAz -= 360.0
+            while (dAz < -180) dAz += 360.0
+            val x = dAz * cos(Math.toRadians(camAlt))
+            val y = aa.altitudeDeg - camAlt
+            val rollRad = Math.toRadians(-roll.toDouble())
+            val rx = x * cos(rollRad) - y * sin(rollRad)
+            val ry = x * sin(rollRad) + y * cos(rollRad)
+            val angle = atan2((-ry).toDouble(), rx).toFloat() // 화면 y는 아래쪽이 양수
+            val cx = width / 2f
+            val cy = height / 2f
+            val radius = 96f * density
+            val ax = cx + cos(angle) * radius
+            val ay = cy + sin(angle) * radius
+
+            // 유도 링
+            strokePaint.color = Color.argb(110, Color.red(col), Color.green(col), Color.blue(col))
+            strokePaint.strokeWidth = 1.6f * density
+            canvas.drawCircle(cx, cy, radius, strokePaint)
+
+            // 화살촉
+            val path = Path()
+            val s = 17f * density
+            path.moveTo(ax + cos(angle) * s, ay + sin(angle) * s)
+            path.lineTo(ax + cos(angle + 2.55f) * s, ay + sin(angle + 2.55f) * s)
+            path.lineTo(ax + cos(angle - 2.55f) * s, ay + sin(angle - 2.55f) * s)
+            path.close()
+            glowPaint.color = Color.argb(80, Color.red(col), Color.green(col), Color.blue(col))
+            canvas.drawCircle(ax, ay, 26f * density, glowPaint)
+            fillPaint.color = col
+            canvas.drawPath(path, fillPaint)
+
+            // 안내 칩: 이름 · 방향 · 고도 · 거리
+            val chipText = "$name · $dirText · ${sep.toInt()}°"
+            drawPillLabel(canvas, chipText, cx, cy + radius + 34f * density, col, true, density)
+        }
     }
 
     private fun drawCenterMessage(canvas: Canvas, msg: String, density: Float) {
-        textPaint.textSize = 16f * density
-        textPaint.color = Color.WHITE
-        canvas.drawText(msg, width / 2f, height / 2f + 60f * density, textPaint)
+        textPaint.textSize = 15f * density
+        textPaint.color = nightColor(235, 242, 255, 230)
+        val w = textPaint.measureText(msg) + 32f * density
+        val h = 32f * density
+        val cy = height / 2f + 86f * density
+        val rect = RectF(width / 2f - w / 2, cy - h / 2, width / 2f + w / 2, cy + h / 2)
+        pillPaint.style = Paint.Style.FILL
+        pillPaint.color = if (nightMode) Color.argb(170, 34, 4, 4) else Color.argb(160, 6, 12, 32)
+        canvas.drawRoundRect(rect, h / 2, h / 2, pillPaint)
+        val baseline = cy - (textPaint.descent() + textPaint.ascent()) / 2
+        canvas.drawText(msg, width / 2f, baseline, textPaint)
     }
 
-    private fun constellationColor(selected: Boolean): Int = if (nightMode) {
-        if (selected) Color.rgb(255, 120, 120) else Color.rgb(210, 70, 70)
-    } else {
-        if (selected) Color.rgb(255, 214, 110) else Color.rgb(130, 200, 255)
-    }
+    // ---------- 터치: 탭 선택 / 핀치 줌 ----------
+    private var downX = 0f
+    private var downY = 0f
+    private var moved = false
+    private var pinchStartDist = 0f
+    private var pinchStartZoom = 1.0
+    private var activePointerCount = 0
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (event.action == MotionEvent.ACTION_DOWN) {
-            val density = resources.displayMetrics.density
-            var hitStar: Star? = null
-            var starDist = 44f * density
-            for (star in StarData.stars) {
-                val p = starPoints[star.name] ?: continue
-                val d = hypot(event.x - p.x, event.y - p.y)
-                if (d < starDist) { starDist = d; hitStar = star }
+        val density = resources.displayMetrics.density
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                downX = event.x
+                downY = event.y
+                moved = false
+                activePointerCount = 1
             }
-            if (hitStar != null) {
-                selectedConstellation = hitStar.constellation
-                onConstellationTapped?.invoke(hitStar.constellation)
-                invalidate(); return true
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                if (event.pointerCount >= 2) {
+                    activePointerCount = event.pointerCount
+                    pinchStartDist = hypot(event.getX(0) - event.getX(1), event.getY(0) - event.getY(1))
+                    pinchStartZoom = zoomFactor
+                    moved = true
+                }
             }
-            var hitConst: String? = null
-            var constDist = 140f * density
-            for ((name, center) in constellationCenters) {
-                val d = hypot(event.x - center.x, event.y - center.y)
-                if (d < constDist) { constDist = d; hitConst = name }
+            MotionEvent.ACTION_MOVE -> {
+                if (event.pointerCount >= 2 && pinchStartDist > 1f) {
+                    val d = hypot(event.getX(0) - event.getX(1), event.getY(0) - event.getY(1))
+                    zoomFactor = (pinchStartZoom * pinchStartDist / d).coerceIn(MIN_ZOOM, MAX_ZOOM)
+                    moved = true
+                } else if (hypot(event.x - downX, event.y - downY) > 14f * density) {
+                    moved = true
+                }
             }
-            if (hitConst != null) {
-                selectedConstellation = hitConst
-                onConstellationTapped?.invoke(hitConst)
-                invalidate(); return true
+            MotionEvent.ACTION_UP -> {
+                if (!moved && activePointerCount <= 1) {
+                    handleTap(event.x, event.y, density)
+                }
+                activePointerCount = 0
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                activePointerCount = 0
+                moved = false
             }
         }
-        return super.onTouchEvent(event)
+        return true
+    }
+
+    private fun handleTap(x: Float, y: Float, density: Float) {
+        var best: Hit? = null
+        var bestScore = Float.MAX_VALUE
+        for (h in hits) {
+            val d = hypot(x - h.x, y - h.y)
+            if (d <= h.radiusPx) {
+                val score = d - h.priority * 14f * density
+                if (score < bestScore) {
+                    bestScore = score
+                    best = h
+                }
+            }
+        }
+        if (best != null) {
+            if (best.obj.kind == SkyKind.CONSTELLATION) {
+                selectedConstellation = best.obj.id
+            }
+            invalidate()
+            onObjectTapped?.invoke(best.obj)
+        }
     }
 }

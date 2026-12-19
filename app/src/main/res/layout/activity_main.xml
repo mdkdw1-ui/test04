@@ -15,19 +15,20 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
 
-    <!-- 상단 HUD 카드 -->
+    <!-- 상단 관측 HUD -->
     <LinearLayout
         android:id="@+id/hudCard"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="top"
-        android:layout_margin="12dp"
-        android:background="@drawable/bg_glass_card"
+        android:layout_margin="10dp"
+        android:background="@drawable/bg_glass_panel"
+        android:elevation="8dp"
         android:orientation="vertical"
-        android:paddingStart="16dp"
-        android:paddingEnd="16dp"
-        android:paddingTop="12dp"
-        android:paddingBottom="12dp">
+        android:paddingStart="14dp"
+        android:paddingTop="10dp"
+        android:paddingEnd="14dp"
+        android:paddingBottom="10dp">
 
         <LinearLayout
             android:layout_width="match_parent"
@@ -39,106 +40,376 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
+                android:letterSpacing="0.04"
                 android:text="✦ 별자리 카메라"
                 android:textColor="#FFFFFF"
-                android:textSize="19sp"
+                android:textSize="18sp"
                 android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/timeBadge"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_chip"
+                android:paddingStart="9dp"
+                android:paddingTop="2dp"
+                android:paddingEnd="9dp"
+                android:paddingBottom="2dp"
+                android:text="지금"
+                android:textColor="#FFE8AA"
+                android:textSize="11sp" />
 
             <TextView
                 android:id="@+id/hudClock"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:layout_marginStart="7dp"
+                android:text="00:00"
                 android:textColor="#BFD9FF"
-                android:textSize="14sp" />
+                android:textSize="15sp"
+                android:textStyle="bold" />
         </LinearLayout>
+
+        <TextView
+            android:id="@+id/hudDirection"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="방향을 확인하는 중입니다"
+            android:textColor="#FFE8AA"
+            android:textSize="16.5sp"
+            android:textStyle="bold" />
 
         <TextView
             android:id="@+id/hudInfo"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:lineSpacingMultiplier="1.25"
-            android:text="방향을 확인하는 중입니다"
+            android:layout_marginTop="2dp"
+            android:lineSpacingMultiplier="1.12"
+            android:text="카메라와 센서를 준비하는 중"
             android:textColor="#E8F1FF"
-            android:textSize="14.5sp" />
+            android:textSize="12.5sp" />
+
+        <TextView
+            android:id="@+id/hudSky"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="5dp"
+            android:text="관측 여건 확인 중"
+            android:textColor="#D6E6FF"
+            android:textSize="12.5sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/hudSkyTip"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="1dp"
+            android:lineSpacingMultiplier="1.1"
+            android:text=""
+            android:textColor="#9FB6DD"
+            android:textSize="11.5sp" />
+
+        <TextView
+            android:id="@+id/hudSunTimes"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:lineSpacingMultiplier="1.12"
+            android:text="일출·일몰 · 달 위상 확인 중"
+            android:textColor="#DDE9FF"
+            android:textSize="11.5sp" />
     </LinearLayout>
 
-    <!-- 우측 버튼 열 -->
+    <!-- 우측 도구 레일 -->
     <LinearLayout
-        android:id="@+id/sideBar"
+        android:id="@+id/sideRail"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_gravity="end|center_vertical"
-        android:layout_marginEnd="12dp"
+        android:layout_marginEnd="8dp"
+        android:gravity="center_horizontal"
         android:orientation="vertical">
 
-        <Button
+        <ImageButton
+            android:id="@+id/searchBtn"
+            android:layout_width="46dp"
+            android:layout_height="46dp"
+            android:background="@drawable/bg_rail_button"
+            android:contentDescription="천체 검색"
+            android:elevation="5dp"
+            android:padding="11dp"
+            android:scaleType="centerInside"
+            android:src="@drawable/ic_search"
+            android:tint="#FFFFFF" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="5dp"
+            android:text="찾기"
+            android:textColor="#D6E4FF"
+            android:textSize="10sp" />
+
+        <ImageButton
             android:id="@+id/listBtn"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:background="@drawable/bg_chip"
-            android:minWidth="86dp"
-            android:text="별자리 목록"
-            android:textAllCaps="false"
-            android:textColor="#FFFFFF"
-            android:textSize="13sp" />
+            android:layout_width="46dp"
+            android:layout_height="46dp"
+            android:background="@drawable/bg_rail_button"
+            android:contentDescription="별자리 목록"
+            android:elevation="5dp"
+            android:padding="11dp"
+            android:scaleType="centerInside"
+            android:src="@drawable/ic_list"
+            android:tint="#FFFFFF" />
 
-        <Button
-            android:id="@+id/nightModeBtn"
+        <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:background="@drawable/bg_chip"
-            android:minWidth="86dp"
-            android:text="야간 모드"
-            android:textAllCaps="false"
-            android:textColor="#FFFFFF"
-            android:textSize="13sp" />
+            android:layout_marginBottom="5dp"
+            android:text="목록"
+            android:textColor="#D6E4FF"
+            android:textSize="10sp" />
 
-        <Button
-            android:id="@+id/labelBtn"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:background="@drawable/bg_chip"
-            android:minWidth="86dp"
-            android:text="이름 끄기"
-            android:textAllCaps="false"
-            android:textColor="#FFFFFF"
-            android:textSize="13sp" />
+        <ImageButton
+            android:id="@+id/timeBtn"
+            android:layout_width="46dp"
+            android:layout_height="46dp"
+            android:background="@drawable/bg_rail_button"
+            android:contentDescription="타임머신"
+            android:elevation="5dp"
+            android:padding="11dp"
+            android:scaleType="centerInside"
+            android:src="@drawable/ic_time"
+            android:tint="#FFFFFF" />
 
-        <Button
-            android:id="@+id/lineBtn"
+        <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:background="@drawable/bg_chip"
-            android:minWidth="86dp"
-            android:text="선 끄기"
-            android:textAllCaps="false"
-            android:textColor="#FFFFFF"
-            android:textSize="13sp" />
+            android:layout_marginBottom="5dp"
+            android:text="시간"
+            android:textColor="#D6E4FF"
+            android:textSize="10sp" />
+
+        <ImageButton
+            android:id="@+id/filterBtn"
+            android:layout_width="46dp"
+            android:layout_height="46dp"
+            android:background="@drawable/bg_rail_button"
+            android:contentDescription="표시 필터"
+            android:elevation="5dp"
+            android:padding="11dp"
+            android:scaleType="centerInside"
+            android:src="@drawable/ic_filter"
+            android:tint="#FFFFFF" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="5dp"
+            android:text="필터"
+            android:textColor="#D6E4FF"
+            android:textSize="10sp" />
+
+        <ImageButton
+            android:id="@+id/captureBtn"
+            android:layout_width="56dp"
+            android:layout_height="56dp"
+            android:background="@drawable/bg_rail_button_primary"
+            android:contentDescription="AR 화면 저장"
+            android:elevation="8dp"
+            android:padding="13dp"
+            android:scaleType="centerInside"
+            android:src="@drawable/ic_camera"
+            android:tint="#2A1A00" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="5dp"
+            android:text="촬영"
+            android:textColor="#FFE8AA"
+            android:textSize="10sp"
+            android:textStyle="bold" />
+
+        <ImageButton
+            android:id="@+id/nightBtn"
+            android:layout_width="46dp"
+            android:layout_height="46dp"
+            android:background="@drawable/bg_rail_button"
+            android:contentDescription="적색 야간 모드"
+            android:elevation="5dp"
+            android:padding="11dp"
+            android:scaleType="centerInside"
+            android:src="@drawable/ic_eye"
+            android:tint="#FFFFFF" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="5dp"
+            android:text="적색"
+            android:textColor="#D6E4FF"
+            android:textSize="10sp" />
+
+        <ImageButton
+            android:id="@+id/calibBtn"
+            android:layout_width="46dp"
+            android:layout_height="46dp"
+            android:background="@drawable/bg_rail_button"
+            android:contentDescription="방위각 보정"
+            android:elevation="5dp"
+            android:padding="11dp"
+            android:scaleType="centerInside"
+            android:src="@drawable/ic_compass"
+            android:tint="#FFFFFF" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="보정"
+            android:textColor="#D6E4FF"
+            android:textSize="10sp" />
     </LinearLayout>
 
-    <!-- 하단: 신화 카드 + 보정 -->
+    <!-- 하단 패널 묶음 -->
     <LinearLayout
         android:id="@+id/bottomArea"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="bottom"
-        android:layout_margin="12dp"
+        android:layout_marginStart="8dp"
+        android:layout_marginEnd="8dp"
+        android:layout_marginBottom="8dp"
         android:orientation="vertical">
 
+        <!-- 천체 상세 바텀시트 -->
         <LinearLayout
-            android:id="@+id/mythCard"
+            android:id="@+id/detailCard"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:background="@drawable/bg_glass_card"
+            android:background="@drawable/bg_detail_sheet"
+            android:elevation="12dp"
             android:orientation="vertical"
             android:paddingStart="16dp"
+            android:paddingTop="8dp"
             android:paddingEnd="16dp"
-            android:paddingTop="12dp"
             android:paddingBottom="12dp"
+            android:visibility="gone">
+
+            <View
+                android:layout_width="44dp"
+                android:layout_height="4dp"
+                android:layout_gravity="center_horizontal"
+                android:background="@drawable/bg_handle" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/detailTitle"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:textColor="#FFE8AA"
+                    android:textSize="17sp"
+                    android:textStyle="bold" />
+
+                <ImageButton
+                    android:id="@+id/detailCloseBtn"
+                    android:layout_width="34dp"
+                    android:layout_height="34dp"
+                    android:background="@drawable/bg_chip"
+                    android:contentDescription="상세 닫기"
+                    android:padding="8dp"
+                    android:scaleType="centerInside"
+                    android:src="@drawable/ic_close"
+                    android:tint="#FFFFFF" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/detailMeta"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:lineSpacingMultiplier="1.12"
+                android:textColor="#9FC2F5"
+                android:textSize="12sp" />
+
+            <ScrollView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp">
+
+                <TextView
+                    android:id="@+id/detailBody"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:lineSpacingMultiplier="1.3"
+                    android:textColor="#F2F7FF"
+                    android:textSize="13.5sp" />
+            </ScrollView>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/detailGuideBtn"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:background="@drawable/bg_chip"
+                    android:minWidth="0dp"
+                    android:minHeight="0dp"
+                    android:paddingStart="14dp"
+                    android:paddingTop="7dp"
+                    android:paddingEnd="14dp"
+                    android:paddingBottom="7dp"
+                    android:text="🧭 찾아가기"
+                    android:textAllCaps="false"
+                    android:textColor="#FFE8AA"
+                    android:textSize="13sp" />
+
+                <Button
+                    android:id="@+id/detailClearBtn"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:background="@drawable/bg_chip"
+                    android:minWidth="0dp"
+                    android:minHeight="0dp"
+                    android:paddingStart="14dp"
+                    android:paddingTop="7dp"
+                    android:paddingEnd="14dp"
+                    android:paddingBottom="7dp"
+                    android:text="안내 끄기"
+                    android:textAllCaps="false"
+                    android:textColor="#FFFFFF"
+                    android:textSize="13sp"
+                    android:visibility="gone" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- 타임머신 패널 -->
+        <LinearLayout
+            android:id="@+id/timePanel"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/bg_glass_panel"
+            android:elevation="8dp"
+            android:orientation="vertical"
+            android:paddingStart="14dp"
+            android:paddingTop="10dp"
+            android:paddingEnd="14dp"
+            android:paddingBottom="8dp"
             android:visibility="gone">
 
             <LinearLayout
@@ -148,102 +419,457 @@
                 android:orientation="horizontal">
 
                 <TextView
-                    android:id="@+id/mythTitle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="⏳ 타임머신"
+                    android:textColor="#FFE8AA"
+                    android:textSize="15sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/timeLabel"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:textColor="#FFE8AA"
-                    android:textSize="18sp"
-                    android:textStyle="bold" />
-
-                <Button
-                    android:id="@+id/mythCloseBtn"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:background="@drawable/bg_chip"
-                    android:minWidth="56dp"
-                    android:text="닫기"
-                    android:textAllCaps="false"
-                    android:textColor="#FFFFFF"
-                    android:textSize="13sp" />
+                    android:gravity="end"
+                    android:text="지금 하늘"
+                    android:textColor="#BFD9FF"
+                    android:textSize="12.5sp" />
             </LinearLayout>
 
-            <TextView
-                android:id="@+id/mythMeta"
+            <HorizontalScrollView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
-                android:textColor="#9FC2F5"
-                android:textSize="13sp" />
+                android:layout_marginTop="6dp"
+                android:scrollbars="none">
 
-            <ScrollView
+                <LinearLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal">
+
+                    <Button
+                        android:id="@+id/presetNow"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="6dp"
+                        android:background="@drawable/bg_chip"
+                        android:minWidth="0dp"
+                        android:minHeight="0dp"
+                        android:paddingStart="12dp"
+                        android:paddingTop="6dp"
+                        android:paddingEnd="12dp"
+                        android:paddingBottom="6dp"
+                        android:text="지금"
+                        android:textAllCaps="false"
+                        android:textColor="#FFFFFF"
+                        android:textSize="12sp" />
+
+                    <Button
+                        android:id="@+id/presetNight"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="6dp"
+                        android:background="@drawable/bg_chip"
+                        android:minWidth="0dp"
+                        android:minHeight="0dp"
+                        android:paddingStart="12dp"
+                        android:paddingTop="6dp"
+                        android:paddingEnd="12dp"
+                        android:paddingBottom="6dp"
+                        android:text="오늘 21시"
+                        android:textAllCaps="false"
+                        android:textColor="#FFFFFF"
+                        android:textSize="12sp" />
+
+                    <Button
+                        android:id="@+id/presetMidnight"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="6dp"
+                        android:background="@drawable/bg_chip"
+                        android:minWidth="0dp"
+                        android:minHeight="0dp"
+                        android:paddingStart="12dp"
+                        android:paddingTop="6dp"
+                        android:paddingEnd="12dp"
+                        android:paddingBottom="6dp"
+                        android:text="자정"
+                        android:textAllCaps="false"
+                        android:textColor="#FFFFFF"
+                        android:textSize="12sp" />
+
+                    <Button
+                        android:id="@+id/presetDawn"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="6dp"
+                        android:background="@drawable/bg_chip"
+                        android:minWidth="0dp"
+                        android:minHeight="0dp"
+                        android:paddingStart="12dp"
+                        android:paddingTop="6dp"
+                        android:paddingEnd="12dp"
+                        android:paddingBottom="6dp"
+                        android:text="새벽 4시"
+                        android:textAllCaps="false"
+                        android:textColor="#FFFFFF"
+                        android:textSize="12sp" />
+
+                    <Button
+                        android:id="@+id/presetTomorrow"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="6dp"
+                        android:background="@drawable/bg_chip"
+                        android:minWidth="0dp"
+                        android:minHeight="0dp"
+                        android:paddingStart="12dp"
+                        android:paddingTop="6dp"
+                        android:paddingEnd="12dp"
+                        android:paddingBottom="6dp"
+                        android:text="내일 21시"
+                        android:textAllCaps="false"
+                        android:textColor="#FFFFFF"
+                        android:textSize="12sp" />
+
+                    <Button
+                        android:id="@+id/presetWeek"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="6dp"
+                        android:background="@drawable/bg_chip"
+                        android:minWidth="0dp"
+                        android:minHeight="0dp"
+                        android:paddingStart="12dp"
+                        android:paddingTop="6dp"
+                        android:paddingEnd="12dp"
+                        android:paddingBottom="6dp"
+                        android:text="+7일 21시"
+                        android:textAllCaps="false"
+                        android:textColor="#FFFFFF"
+                        android:textSize="12sp" />
+
+                    <Button
+                        android:id="@+id/pickDateBtn"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:background="@drawable/bg_chip"
+                        android:minWidth="0dp"
+                        android:minHeight="0dp"
+                        android:paddingStart="12dp"
+                        android:paddingTop="6dp"
+                        android:paddingEnd="12dp"
+                        android:paddingBottom="6dp"
+                        android:text="📅 날짜 선택"
+                        android:textAllCaps="false"
+                        android:textColor="#FFE8AA"
+                        android:textSize="12sp" />
+                </LinearLayout>
+            </HorizontalScrollView>
+
+            <SeekBar
+                android:id="@+id/timeSeek"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="6dp">
+                android:layout_marginTop="4dp"
+                android:max="96"
+                android:progress="48"
+                android:progressTint="#FFE8AA"
+                android:thumbTint="#FFE8AA" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
 
                 <TextView
-                    android:id="@+id/mythBody"
-                    android:layout_width="match_parent"
+                    android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:lineSpacingMultiplier="1.35"
-                    android:textColor="#F2F7FF"
-                    android:textSize="15sp" />
-            </ScrollView>
+                    android:text="-12시간"
+                    android:textColor="#8AA2CC"
+                    android:textSize="10.5sp" />
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:gravity="center"
+                    android:text="±12시간 · 15분 단위 미리보기"
+                    android:textColor="#8AA2CC"
+                    android:textSize="10.5sp" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="+12시간"
+                    android:textColor="#8AA2CC"
+                    android:textSize="10.5sp" />
+            </LinearLayout>
         </LinearLayout>
 
+        <!-- 표시 필터 패널 -->
+        <LinearLayout
+            android:id="@+id/filterPanel"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/bg_glass_panel"
+            android:elevation="8dp"
+            android:orientation="vertical"
+            android:paddingStart="14dp"
+            android:paddingTop="10dp"
+            android:paddingEnd="14dp"
+            android:paddingBottom="10dp"
+            android:visibility="gone">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="🎛 표시 필터"
+                android:textColor="#FFE8AA"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+
+            <HorizontalScrollView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:scrollbars="none">
+
+                <LinearLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal">
+
+                    <Button
+                        android:id="@+id/fLinesBtn"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="6dp"
+                        android:background="@drawable/bg_chip"
+                        android:minWidth="0dp"
+                        android:minHeight="0dp"
+                        android:paddingStart="12dp"
+                        android:paddingTop="6dp"
+                        android:paddingEnd="12dp"
+                        android:paddingBottom="6dp"
+                        android:text="별자리 선"
+                        android:textAllCaps="false"
+                        android:textColor="#FFFFFF"
+                        android:textSize="12sp" />
+
+                    <Button
+                        android:id="@+id/fLabelsBtn"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="6dp"
+                        android:background="@drawable/bg_chip"
+                        android:minWidth="0dp"
+                        android:minHeight="0dp"
+                        android:paddingStart="12dp"
+                        android:paddingTop="6dp"
+                        android:paddingEnd="12dp"
+                        android:paddingBottom="6dp"
+                        android:text="별자리 이름"
+                        android:textAllCaps="false"
+                        android:textColor="#FFFFFF"
+                        android:textSize="12sp" />
+
+                    <Button
+                        android:id="@+id/fStarNamesBtn"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="6dp"
+                        android:background="@drawable/bg_chip"
+                        android:minWidth="0dp"
+                        android:minHeight="0dp"
+                        android:paddingStart="12dp"
+                        android:paddingTop="6dp"
+                        android:paddingEnd="12dp"
+                        android:paddingBottom="6dp"
+                        android:text="항성 이름"
+                        android:textAllCaps="false"
+                        android:textColor="#FFFFFF"
+                        android:textSize="12sp" />
+
+                    <Button
+                        android:id="@+id/fPlanetsBtn"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="6dp"
+                        android:background="@drawable/bg_chip"
+                        android:minWidth="0dp"
+                        android:minHeight="0dp"
+                        android:paddingStart="12dp"
+                        android:paddingTop="6dp"
+                        android:paddingEnd="12dp"
+                        android:paddingBottom="6dp"
+                        android:text="행성"
+                        android:textAllCaps="false"
+                        android:textColor="#FFFFFF"
+                        android:textSize="12sp" />
+
+                    <Button
+                        android:id="@+id/fMoonBtn"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="6dp"
+                        android:background="@drawable/bg_chip"
+                        android:minWidth="0dp"
+                        android:minHeight="0dp"
+                        android:paddingStart="12dp"
+                        android:paddingTop="6dp"
+                        android:paddingEnd="12dp"
+                        android:paddingBottom="6dp"
+                        android:text="달"
+                        android:textAllCaps="false"
+                        android:textColor="#FFFFFF"
+                        android:textSize="12sp" />
+
+                    <Button
+                        android:id="@+id/fSunBtn"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="6dp"
+                        android:background="@drawable/bg_chip"
+                        android:minWidth="0dp"
+                        android:minHeight="0dp"
+                        android:paddingStart="12dp"
+                        android:paddingTop="6dp"
+                        android:paddingEnd="12dp"
+                        android:paddingBottom="6dp"
+                        android:text="태양"
+                        android:textAllCaps="false"
+                        android:textColor="#FFFFFF"
+                        android:textSize="12sp" />
+
+                    <Button
+                        android:id="@+id/fMessierBtn"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="6dp"
+                        android:background="@drawable/bg_chip"
+                        android:minWidth="0dp"
+                        android:minHeight="0dp"
+                        android:paddingStart="12dp"
+                        android:paddingTop="6dp"
+                        android:paddingEnd="12dp"
+                        android:paddingBottom="6dp"
+                        android:text="딥스카이"
+                        android:textAllCaps="false"
+                        android:textColor="#FFFFFF"
+                        android:textSize="12sp" />
+
+                    <Button
+                        android:id="@+id/fMessierAllBtn"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="6dp"
+                        android:background="@drawable/bg_chip"
+                        android:minWidth="0dp"
+                        android:minHeight="0dp"
+                        android:paddingStart="12dp"
+                        android:paddingTop="6dp"
+                        android:paddingEnd="12dp"
+                        android:paddingBottom="6dp"
+                        android:text="어두운 딥스카이도"
+                        android:textAllCaps="false"
+                        android:textColor="#FFFFFF"
+                        android:textSize="12sp" />
+
+                    <Button
+                        android:id="@+id/fHorizonBtn"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:background="@drawable/bg_chip"
+                        android:minWidth="0dp"
+                        android:minHeight="0dp"
+                        android:paddingStart="12dp"
+                        android:paddingTop="6dp"
+                        android:paddingEnd="12dp"
+                        android:paddingBottom="6dp"
+                        android:text="지평선"
+                        android:textAllCaps="false"
+                        android:textColor="#FFFFFF"
+                        android:textSize="12sp" />
+                </LinearLayout>
+            </HorizontalScrollView>
+        </LinearLayout>
+
+        <!-- 방위각 보정 카드 -->
         <LinearLayout
             android:id="@+id/calibCard"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
-            android:background="@drawable/bg_glass_card"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
-            android:paddingStart="16dp"
-            android:paddingEnd="12dp"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/bg_glass_panel"
+            android:elevation="8dp"
+            android:orientation="vertical"
+            android:paddingStart="14dp"
             android:paddingTop="8dp"
-            android:paddingBottom="8dp">
+            android:paddingEnd="12dp"
+            android:paddingBottom="8dp"
+            android:visibility="gone">
 
             <LinearLayout
-                android:layout_width="0dp"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:orientation="vertical">
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
 
                 <TextView
                     android:id="@+id/calibLabel"
-                    android:layout_width="match_parent"
+                    android:layout_width="0dp"
                     android:layout_height="wrap_content"
+                    android:layout_weight="1"
                     android:text="방위각 보정: 0.0°"
                     android:textColor="#FFFFFF"
-                    android:textSize="13.5sp" />
+                    android:textSize="13sp" />
 
-                <SeekBar
-                    android:id="@+id/calibSeek"
-                    android:layout_width="match_parent"
+                <Button
+                    android:id="@+id/resetCalibBtn"
+                    android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:max="600"
-                    android:progress="300" />
+                    android:background="@drawable/bg_chip"
+                    android:minWidth="0dp"
+                    android:minHeight="0dp"
+                    android:paddingStart="12dp"
+                    android:paddingTop="5dp"
+                    android:paddingEnd="12dp"
+                    android:paddingBottom="5dp"
+                    android:text="초기화"
+                    android:textAllCaps="false"
+                    android:textColor="#FFFFFF"
+                    android:textSize="12sp" />
             </LinearLayout>
 
-            <Button
-                android:id="@+id/resetCalibBtn"
-                android:layout_width="wrap_content"
+            <SeekBar
+                android:id="@+id/calibSeek"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:background="@drawable/bg_chip"
-                android:minWidth="64dp"
-                android:text="초기화"
-                android:textAllCaps="false"
-                android:textColor="#FFFFFF"
-                android:textSize="13sp" />
+                android:max="600"
+                android:progress="300"
+                android:progressTint="#8AB4FF"
+                android:thumbTint="#8AB4FF" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="철골·전자기기 근처에서 나침반이 틀어지면 보정 슬라이더로 맞추세요."
+                android:textColor="#8AA2CC"
+                android:textSize="10.5sp" />
         </LinearLayout>
     </LinearLayout>
 
+    <!-- 권한 안내 오버레이 -->
     <LinearLayout
         android:id="@+id/permissionOverlay"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:background="#D9040B1E"
+        android:background="@drawable/bg_permission"
+        android:clickable="true"
+        android:focusable="true"
         android:gravity="center"
         android:orientation="vertical"
         android:padding="28dp"
@@ -254,7 +880,16 @@
             android:layout_height="wrap_content"
             android:text="✦"
             android:textColor="#FFE8AA"
-            android:textSize="44sp" />
+            android:textSize="46sp" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="별자리 카메라"
+            android:textColor="#FFFFFF"
+            android:textSize="21sp"
+            android:textStyle="bold" />
 
         <TextView
             android:id="@+id/permissionText"
@@ -262,10 +897,10 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="10dp"
             android:gravity="center"
-            android:lineSpacingMultiplier="1.3"
-            android:text="권한이 필요합니다."
-            android:textColor="#FFFFFF"
-            android:textSize="16sp" />
+            android:lineSpacingMultiplier="1.35"
+            android:text="카메라와 위치 권한이 필요합니다."
+            android:textColor="#C9DAFA"
+            android:textSize="14.5sp" />
 
         <Button
             android:id="@+id/permissionBtn"
@@ -273,10 +908,53 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="18dp"
             android:background="@drawable/bg_chip"
-            android:minWidth="140dp"
-            android:text="권한 요청"
+            android:minWidth="150dp"
+            android:minHeight="0dp"
+            android:paddingStart="20dp"
+            android:paddingTop="11dp"
+            android:paddingEnd="20dp"
+            android:paddingBottom="11dp"
+            android:text="권한 허용"
             android:textAllCaps="false"
             android:textColor="#FFFFFF"
             android:textSize="15sp" />
+
+        <Button
+            android:id="@+id/settingsBtn"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:background="@drawable/bg_chip"
+            android:minWidth="150dp"
+            android:minHeight="0dp"
+            android:paddingStart="20dp"
+            android:paddingTop="9dp"
+            android:paddingEnd="20dp"
+            android:paddingBottom="9dp"
+            android:text="앱 설정 열기"
+            android:textAllCaps="false"
+            android:textColor="#FFE8AA"
+            android:textSize="13.5sp"
+            android:visibility="gone" />
     </LinearLayout>
+
+    <!-- 촬영 플래시 피드백 (최상단) -->
+    <View
+        android:id="@+id/shutterFlash"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#FFFFFF"
+        android:clickable="false"
+        android:focusable="false"
+        android:visibility="gone" />
+
+    <!-- 적색 야간 시력 보호 필터 (UI 전체를 덮음) -->
+    <View
+        android:id="@+id/nightTint"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@drawable/bg_night_tint"
+        android:clickable="false"
+        android:focusable="false"
+        android:visibility="gone" />
 </FrameLayout>

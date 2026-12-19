@@ -20,8 +20,8 @@ defaultConfig {
 applicationId = "com.dsa.test04"
 minSdk = 26
 targetSdk = 35
-versionCode = 105
-versionName = "1.05"
+versionCode = 106
+versionName = "1.06"
 }
 
 signingConfigs {
@@ -53,6 +53,16 @@ buildFeatures {
 viewBinding = true
 }
 
+testOptions {
+unitTests.isReturnDefaultValues = true
+}
+
+sourceSets {
+getByName("test") {
+resources.srcDir("src/main/assets")
+}
+}
+
 compileOptions {
 sourceCompatibility = JavaVersion.VERSION_17
 targetCompatibility = JavaVersion.VERSION_17
@@ -72,4 +82,21 @@ implementation("androidx.camera:camera-core:1.3.4")
 implementation("androidx.camera:camera-camera2:1.3.4")
 implementation("androidx.camera:camera-lifecycle:1.3.4")
 implementation("androidx.camera:camera-view:1.3.4")
+
+testImplementation("junit:junit:4.13.2")
+}
+
+// 워크플로우(.github/workflows)는 수정하지 않고, 기존 CI의 assembleDebug가
+// 단위 테스트까지 함께 실행하도록 태스크를 연결한다.
+tasks.configureEach {
+if (name == "assembleDebug") {
+dependsOn("testDebugUnitTest")
+}
+}
+
+tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
+testLogging {
+events("passed", "failed", "skipped")
+exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+}
 }

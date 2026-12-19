@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:id="@+id/rootLayout"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
@@ -141,7 +142,7 @@
             android:padding="11dp"
             android:scaleType="centerInside"
             android:src="@drawable/ic_search"
-            android:tint="#FFFFFF" />
+            app:tint="#FFFFFF" />
 
         <TextView
             android:layout_width="wrap_content"
@@ -161,7 +162,7 @@
             android:padding="11dp"
             android:scaleType="centerInside"
             android:src="@drawable/ic_list"
-            android:tint="#FFFFFF" />
+            app:tint="#FFFFFF" />
 
         <TextView
             android:layout_width="wrap_content"
@@ -181,7 +182,7 @@
             android:padding="11dp"
             android:scaleType="centerInside"
             android:src="@drawable/ic_time"
-            android:tint="#FFFFFF" />
+            app:tint="#FFFFFF" />
 
         <TextView
             android:layout_width="wrap_content"
@@ -201,7 +202,7 @@
             android:padding="11dp"
             android:scaleType="centerInside"
             android:src="@drawable/ic_filter"
-            android:tint="#FFFFFF" />
+            app:tint="#FFFFFF" />
 
         <TextView
             android:layout_width="wrap_content"
@@ -221,7 +222,7 @@
             android:padding="13dp"
             android:scaleType="centerInside"
             android:src="@drawable/ic_camera"
-            android:tint="#2A1A00" />
+            app:tint="#2A1A00" />
 
         <TextView
             android:layout_width="wrap_content"
@@ -242,7 +243,7 @@
             android:padding="11dp"
             android:scaleType="centerInside"
             android:src="@drawable/ic_eye"
-            android:tint="#FFFFFF" />
+            app:tint="#FFFFFF" />
 
         <TextView
             android:layout_width="wrap_content"
@@ -252,24 +253,6 @@
             android:textColor="#D6E4FF"
             android:textSize="10sp" />
 
-        <ImageButton
-            android:id="@+id/calibBtn"
-            android:layout_width="46dp"
-            android:layout_height="46dp"
-            android:background="@drawable/bg_rail_button"
-            android:contentDescription="방위각 보정"
-            android:elevation="5dp"
-            android:padding="11dp"
-            android:scaleType="centerInside"
-            android:src="@drawable/ic_compass"
-            android:tint="#FFFFFF" />
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="보정"
-            android:textColor="#D6E4FF"
-            android:textSize="10sp" />
     </LinearLayout>
 
     <!-- 하단 패널 묶음 -->
@@ -328,7 +311,7 @@
                     android:padding="8dp"
                     android:scaleType="centerInside"
                     android:src="@drawable/ic_close"
-                    android:tint="#FFFFFF" />
+                    app:tint="#FFFFFF" />
             </LinearLayout>
 
             <TextView
@@ -782,6 +765,7 @@
                         android:id="@+id/fHorizonBtn"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
+                        android:layout_marginEnd="6dp"
                         android:background="@drawable/bg_chip"
                         android:minWidth="0dp"
                         android:minHeight="0dp"
@@ -792,6 +776,22 @@
                         android:text="지평선"
                         android:textAllCaps="false"
                         android:textColor="#FFFFFF"
+                        android:textSize="12sp" />
+
+                    <Button
+                        android:id="@+id/calibBtn"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:background="@drawable/bg_chip"
+                        android:minWidth="0dp"
+                        android:minHeight="0dp"
+                        android:paddingStart="12dp"
+                        android:paddingTop="6dp"
+                        android:paddingEnd="12dp"
+                        android:paddingBottom="6dp"
+                        android:text="🧭 방위각 보정"
+                        android:textAllCaps="false"
+                        android:textColor="#FFE8AA"
                         android:textSize="12sp" />
                 </LinearLayout>
             </HorizontalScrollView>

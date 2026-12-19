@@ -1,6 +1,7 @@
 package com.dsa.test04
 
 import java.util.Calendar
+import java.util.Locale
 import java.util.TimeZone
 import kotlin.math.abs
 
@@ -178,13 +179,13 @@ object SkyObservation {
         if (millis == null) return "--:--"
         val cal = Calendar.getInstance(tz)
         cal.timeInMillis = millis
-        return String.format("%02d:%02d", cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE))
+        return String.format(Locale.US, "%02d:%02d", cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE))
     }
 
     fun formatDateTime(millis: Long, tz: TimeZone): String {
         val cal = Calendar.getInstance(tz)
         cal.timeInMillis = millis
-        return String.format(
+        return String.format(Locale.US, 
             "%d월 %d일 (%s) %02d:%02d",
             cal.get(Calendar.MONTH) + 1,
             cal.get(Calendar.DAY_OF_MONTH),
@@ -209,7 +210,7 @@ object SkyObservation {
         val h = Astronomy.normalizeDeg(raDeg) / 15.0
         val hh = h.toInt()
         val mm = ((h - hh) * 60.0).toInt()
-        return String.format("%dh %02dm", hh, mm)
+        return String.format(Locale.US, "%dh %02dm", hh, mm)
     }
 
     fun formatDec(decDeg: Double): String {
@@ -217,7 +218,7 @@ object SkyObservation {
         val a = abs(decDeg)
         val d = a.toInt()
         val m = ((a - d) * 60.0).toInt()
-        return String.format("%s%d° %02d′", sign, d, m)
+        return String.format(Locale.US, "%s%d° %02d′", sign, d, m)
     }
 
     /** 타임머신 프리셋. */

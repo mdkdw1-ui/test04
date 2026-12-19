@@ -1,6 +1,7 @@
 package com.dsa.test04
 
 import android.content.Context
+import java.util.Locale
 import kotlin.math.roundToInt
 
 data class CatalogStar(
@@ -275,5 +276,5 @@ object CelestialData {
     }
 
     fun formatMagnitude(mag: Double): String =
-        if (mag < 90.0) String.format("%.1f등급", mag) else "-"
+        if (mag < 90.0) String.format(Locale.US, "%.1f등급", mag) else "-"
 }

@@ -76,7 +76,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var nightBtn: ImageButton
     private lateinit var timeBtn: ImageButton
     private lateinit var filterBtn: ImageButton
-    private lateinit var calibBtn: ImageButton
+    private lateinit var calibBtn: View
 
     private lateinit var hudDirection: TextView
     private lateinit var hudInfo: TextView
@@ -767,7 +767,7 @@ class MainActivity : AppCompatActivity() {
         findViewById<ImageButton>(R.id.captureBtn).setOnClickListener { captureAr() }
     }
 
-    private fun togglePanel(panel: LinearLayout, btn: ImageButton) {
+    private fun togglePanel(panel: LinearLayout, btn: View) {
         val willShow = panel.visibility != View.VISIBLE
         timePanel.visibility = View.GONE
         filterPanel.visibility = View.GONE

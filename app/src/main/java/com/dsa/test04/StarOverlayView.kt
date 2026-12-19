@@ -91,6 +91,17 @@ class StarOverlayView @JvmOverloads constructor(
     private var lastHudAz = Float.NaN
     private var lastHudAlt = Float.NaN
 
+    // 프레임마다 한 번만 계산해 두는 투영 상수(별 수천 개에 대한 삼각함수 호출 최소화)
+    private var fCosCamAlt = 1.0
+    private var fCosRoll = 1.0
+    private var fSinRoll = 0.0
+    private var fHFov = 50.0
+    private var fVFov = 100.0
+    private var fPxPerDegX = 1.0
+    private var fPxPerDegY = 1.0
+    private var fWidthHalf = 0.0
+    private var fHeightHalf = 0.0
+
     // ---------- 페인트 ----------
     private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -183,7 +194,20 @@ class StarOverlayView @JvmOverloads constructor(
         }
     }
 
-    /** 적경·적위(또는 이미 계산한 고도·방위각)를 화면 좌표로 투영. */
+    private fun updateProjectionCache() {
+        val rollRad = Math.toRadians(-roll.toDouble())
+        fCosCamAlt = cos(Math.toRadians(altitude.toDouble()))
+        fCosRoll = cos(rollRad)
+        fSinRoll = sin(rollRad)
+        fHFov = currentHFovDeg()
+        fVFov = fHFov * height / width
+        fPxPerDegX = width / fHFov
+        fPxPerDegY = height / fVFov
+        fWidthHalf = width / 2.0
+        fHeightHalf = height / 2.0
+    }
+
+    /** 고도·방위각을 화면 좌표로 투영. 프레임 캐시된 상수만 사용해 할당/삼각함수를 최소화한다. */
     private fun projectAltAz(azDeg: Double, altDeg: Double, clamp: Boolean = false): PointF? {
         if (width == 0 || height == 0) return null
         val camAz = (azimuth + azOffset).toDouble()
@@ -191,22 +215,17 @@ class StarOverlayView @JvmOverloads constructor(
         var dAz = azDeg - camAz
         while (dAz > 180.0) dAz -= 360.0
         while (dAz < -180.0) dAz += 360.0
-        val x = dAz * cos(Math.toRadians(camAlt))
+        val x = dAz * fCosCamAlt
         val y = altDeg - camAlt
-        val rollRad = Math.toRadians(-roll.toDouble())
-        var rx = x * cos(rollRad) - y * sin(rollRad)
-        var ry = x * sin(rollRad) + y * cos(rollRad)
-        val hFov = currentHFovDeg()
-        val vFov = hFov * height / width
-        if (!clamp && (abs(rx) > hFov / 2 + 5 || abs(ry) > vFov / 2 + 5)) return null
+        var rx = x * fCosRoll - y * fSinRoll
+        var ry = x * fSinRoll + y * fCosRoll
+        if (!clamp && (abs(rx) > fHFov / 2 + 5 || abs(ry) > fVFov / 2 + 5)) return null
         if (clamp) {
-            rx = rx.coerceIn(-hFov / 2 + 2, hFov / 2 - 2)
-            ry = ry.coerceIn(-vFov / 2 + 2, vFov / 2 - 2)
+            rx = rx.coerceIn(-fHFov / 2 + 2, fHFov / 2 - 2)
+            ry = ry.coerceIn(-fVFov / 2 + 2, fVFov / 2 - 2)
         }
-        val pxPerDegX = width / hFov
-        val pxPerDegY = height / vFov
-        val sx = (width / 2.0 + rx * pxPerDegX).toFloat()
-        val sy = (height / 2.0 - ry * pxPerDegY).toFloat()
+        val sx = (fWidthHalf + rx * fPxPerDegX).toFloat()
+        val sy = (fHeightHalf - ry * fPxPerDegY).toFloat()
         return PointF(sx, sy)
     }
 
@@ -236,6 +255,7 @@ class StarOverlayView @JvmOverloads constructor(
             return
         }
         ensureCaches()
+        updateProjectionCache()
 
         val now = simTimeMs
         val m = if (hasLocation) Astronomy.equatorialToHorizontalMatrix(now, lat, lon) else null
@@ -760,7 +780,13 @@ class StarOverlayView @JvmOverloads constructor(
                 selectedConstellation = best.obj.id
             }
             invalidate()
+            performClick()
             onObjectTapped?.invoke(best.obj)
         }
+    }
+
+    override fun performClick(): Boolean {
+        super.performClick()
+        return true
     }
 }

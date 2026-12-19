@@ -1,4 +1,5 @@
 package com.dsa.test04
+import java.util.Locale
 
 enum class SkyKind { CONSTELLATION, STAR, PLANET, MESSIER, MOON, SUN }
 
@@ -34,7 +35,7 @@ object DetailBuilder {
     fun build(obj: SkyObject, timeMs: Long, latDeg: Double, lonDeg: Double, hasLocation: Boolean): ObjectDetail {
         val aa = if (hasLocation) obj.altAz(timeMs, latDeg, lonDeg) else null
         val posLine = if (aa != null) {
-            if (aa.altitudeDeg > -0.5) "지평선 위 · ${Astronomy.compassName(aa.azimuthDeg)}쪽 고도 ${Astronomy.formatAltitude(aa.altitudeDeg)} (방위 ${String.format("%.0f°", aa.azimuthDeg)})"
+            if (aa.altitudeDeg > -0.5) "지평선 위 · ${Astronomy.compassName(aa.azimuthDeg)}쪽 고도 ${Astronomy.formatAltitude(aa.altitudeDeg)} (방위 ${String.format(Locale.US, "%.0f°", aa.azimuthDeg)})"
             else "지평선 아래 (고도 ${Astronomy.formatAltitude(aa.altitudeDeg)}) · 지금은 보이지 않음"
         } else "위치 확인 중"
         return when (obj.kind) {
@@ -71,8 +72,8 @@ object DetailBuilder {
                 if (p == null) ObjectDetail(obj.primaryName, posLine, "")
                 else {
                     val meta = buildString {
-                        append("행성 · 약 ").append(String.format("%.1f", p.magnitude)).append("등급")
-                        append(" · 거리 ").append(String.format("%.2f", p.distanceAu)).append(" AU")
+                        append("행성 · 약 ").append(String.format(Locale.US, "%.1f", p.magnitude)).append("등급")
+                        append(" · 거리 ").append(String.format(Locale.US, "%.2f", p.distanceAu)).append(" AU")
                         append("\n").append(posLine)
                     }
                     ObjectDetail("${p.symbol} ${p.koName} (${p.enName})", meta, SolarSystem.planetDescription(p.id))
@@ -95,8 +96,8 @@ object DetailBuilder {
                 val mi = SolarSystem.moonInfo(timeMs)
                 val meta = buildString {
                     append(mi.phaseName).append(" · 밝기 ").append((mi.illumination * 100).toInt()).append("%")
-                    append(" · 나이 ").append(String.format("%.1f", mi.ageDays)).append("일")
-                    append(" · 거리 ").append(String.format("%,.0f", mi.distanceKm)).append(" km")
+                    append(" · 나이 ").append(String.format(Locale.US, "%.1f", mi.ageDays)).append("일")
+                    append(" · 거리 ").append(String.format(Locale.US, "%,.0f", mi.distanceKm)).append(" km")
                     append("\n").append(posLine)
                 }
                 val body = if (mi.waxing) "지금은 차오르는 달입니다. 달빛이 밝으면 딥스카이 관측에는 불리하니 밝은 별과 행성을 중심으로 관측하세요."

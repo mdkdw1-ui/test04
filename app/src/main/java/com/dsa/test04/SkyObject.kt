@@ -64,7 +64,9 @@ object DetailBuilder {
                         if (con != null) append(" · ").append(con.koreanName)
                         append("\n").append(posLine)
                     }
-                    ObjectDetail("★ ${s.displayName.ifBlank { "HIP ${s.hip}" }}", meta, CelestialData.starDescription(s))
+                    val title = if (s.hip == CelestialData.POLARIS_HIP) "★ 북극성 (Polaris)"
+                        else "★ ${s.displayName.ifBlank { "HIP ${s.hip}" }}"
+                    ObjectDetail(title, meta, CelestialData.starDescription(s))
                 }
             }
             SkyKind.PLANET -> {

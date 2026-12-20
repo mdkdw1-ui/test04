@@ -975,6 +975,7 @@ class MainActivity : AppCompatActivity() {
     private fun setupRailButtons() {
         findViewById<ImageButton>(R.id.searchBtn).setOnClickListener { showSearchDialog() }
         findViewById<ImageButton>(R.id.listBtn).setOnClickListener { showConstellationList() }
+        findViewById<ImageButton>(R.id.polarisBtn).setOnClickListener { togglePolarisGuide() }
         timeBtn.setOnClickListener { togglePanel(timePanel, timeBtn) }
         filterBtn.setOnClickListener { togglePanel(filterPanel, filterBtn) }
         calibBtn.setOnClickListener { togglePanel(calibCard, calibBtn) }
@@ -1081,6 +1082,25 @@ class MainActivity : AppCompatActivity() {
         } else if (view is android.view.ViewGroup) {
             for (i in 0 until view.childCount) tintTextViewsRed(view.getChildAt(i))
         }
+    }
+
+    /** 북극성 찾아가기: 전용 버튼으로 안내를 시작하고, 다시 누르면 끈다. */
+    private fun togglePolarisGuide() {
+        val polaris = CelestialData.polarisObject()
+        if (overlay.target == polaris) {
+            overlay.target = null
+            refreshDetailGuideButtons()
+            overlay.invalidate()
+            Toast.makeText(this, "북극성 찾아가기 안내를 껐습니다.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (CelestialData.polaris() == null) {
+            Toast.makeText(this, "별 카탈로그를 불러오는 중입니다. 잠시 후 다시 눌러 주세요.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        overlay.selectedConstellation = "UMi"
+        onObjectSelected(polaris, autoTarget = true)
+        Toast.makeText(this, "북극성 찾아가기 안내를 시작합니다. 화살표 방향으로 폰을 돌려 주세요.", Toast.LENGTH_SHORT).show()
     }
 
     private fun onObjectSelected(obj: SkyObject, autoTarget: Boolean) {

@@ -123,6 +123,9 @@ object CatalogParser {
 /** 앱 내장 천체 카탈로그(자산 catalog 폴더의 TSV). 처음 사용할 때 한 번만 로드한다. */
 object CelestialData {
 
+    /** 북극성(폴라리스) HIP 번호. 찾아가기 전용 진입점이 이 별을 목표로 삼는다. */
+    const val POLARIS_HIP = 11767
+
     private const val DIR = "catalog"
 
     @Volatile private var loaded = false
@@ -148,13 +151,14 @@ object CelestialData {
             stars = CatalogParser.parseStars(starLines)
             constellations = CatalogParser.parseConstellations(conLines)
             messier = CatalogParser.parseMessier(messierLines)
+            starByHip = stars.associateBy { it.hip }
             val names = HashMap<String, CatalogStar>()
             for (s in stars) {
                 if (s.koName.isNotBlank()) names[s.koName.lowercase()] = s
                 if (s.enName.isNotBlank()) names[s.enName.lowercase()] = s
             }
+            starByHip[POLARIS_HIP]?.let { names["북극성"] = it }
             starByName = names
-            starByHip = stars.associateBy { it.hip }
             constellationById = constellations.associateBy { it.id }
             loaded = stars.isNotEmpty() && constellations.isNotEmpty()
             return loaded
@@ -172,6 +176,11 @@ object CelestialData {
 
     fun starById(hip: String): CatalogStar? = hip.toIntOrNull()?.let { starByHip[it] }
 
+    fun polaris(): CatalogStar? = starByHip[POLARIS_HIP]
+
+    /** 북극성 찾아가기 목표 객체. 카탈로그 로드 전에도 좌표 조회는 starById를 거치므로 로드 후에만 유효하다. */
+    fun polarisObject(): SkyObject = SkyObject(SkyKind.STAR, POLARIS_HIP.toString(), "북극성", "Polaris")
+
     fun starsOf(constellationId: String): List<CatalogStar> = stars.filter { it.constellationId == constellationId }
 
     fun messierById(id: String): CatalogMessier? = messier.firstOrNull { it.id.equals(id, ignoreCase = true) }
@@ -185,13 +194,14 @@ object CelestialData {
         stars = starsIn
         constellations = conIn
         messier = messierIn
+        starByHip = starsIn.associateBy { it.hip }
         starByName = buildMap {
             for (s in starsIn) {
                 if (s.koName.isNotBlank()) put(s.koName.lowercase(), s)
                 if (s.enName.isNotBlank()) put(s.enName.lowercase(), s)
             }
+            starByHip[POLARIS_HIP]?.let { put("북극성", it) }
         }
-        starByHip = starsIn.associateBy { it.hip }
         constellationById = conIn.associateBy { it.id }
         loaded = true
     }
@@ -264,6 +274,7 @@ object CelestialData {
         sb.append("\n적경 ").append(SkyObservation.formatRa(s.raDeg)).append(" · 적위 ").append(SkyObservation.formatDec(s.decDeg))
         sb.append("\n")
         val note = when {
+            s.hip == POLARIS_HIP -> "천구 북극에서 약 0.7° 떨어진 북극성입니다. 북쪽 하늘에서 거의 움직이지 않으며, 고도는 관측지 위도와 거의 같습니다. 작은곰자리 꼬리 끝 별로, 북두칠성 국자 끝 두 별을 이은 선을 약 5배 연장하면 찾을 수 있습니다."
             s.mag < 0.0 -> "밤하늘에서 가장 밝은 별급입니다. 맑은 밤에는 도심에서도 금방 찾을 수 있습니다."
             s.mag < 0.5 -> "1등성에 가까운 아주 밝은 별입니다. 도심에서도 쉽게 눈에 띕니다."
             s.mag < 1.5 -> "1등성. 맑은 밤이면 도심에서도 또렷하게 보입니다."

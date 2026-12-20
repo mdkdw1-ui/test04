@@ -732,7 +732,17 @@ class StarOverlayView @JvmOverloads constructor(
             if (aa.altitudeDeg <= -0.5) append(" · 지평선 아래")
         }
 
+        val isPolaris = t.kind == SkyKind.STAR && t.id == CelestialData.POLARIS_HIP.toString()
         if (p != null) {
+            if (isPolaris) {
+                // 북극성 강조: 화면 중심에서 목표까지 유도선 + 십자선
+                strokePaint.color = Color.argb(150, Color.red(col), Color.green(col), Color.blue(col))
+                strokePaint.strokeWidth = 1.6f * density
+                canvas.drawLine(width / 2f, height / 2f, p.x, p.y, strokePaint)
+                val arm = 30f * density
+                canvas.drawLine(p.x - arm, p.y, p.x + arm, p.y, strokePaint)
+                canvas.drawLine(p.x, p.y - arm, p.x, p.y + arm, strokePaint)
+            }
             // 화면 안: 맥동 링 + 라벨
             val pulse = (System.currentTimeMillis() % 1400L) / 1400f
             val ringR = (26f + pulse * 10f) * density
@@ -745,7 +755,12 @@ class StarOverlayView @JvmOverloads constructor(
             val safeMargin = 90f * density
             val labelX = p.x.coerceIn(minOf(safeMargin, width / 2f), maxOf(width - safeMargin, width / 2f))
             val labelY = (p.y - 40f * density).coerceAtLeast(70f * density)
-            drawPillLabel(canvas, "$name · 화면 안 (${sep.toInt()}°)", labelX, labelY, col, true, density)
+            val inLabel = when {
+                isPolaris && sep < 2.0 -> "★ $name · 거의 중심입니다 (${String.format(java.util.Locale.US, "%.1f", sep)}°)"
+                isPolaris -> "★ $name · 화면 안 · 중심까지 ${sep.toInt()}°"
+                else -> "$name · 화면 안 (${sep.toInt()}°)"
+            }
+            drawPillLabel(canvas, inLabel, labelX, labelY, col, true, density)
         } else {
             // 화면 밖: 중심 둘레 방향 화살표
             var dAz = aa.azimuthDeg - camAz
@@ -781,7 +796,8 @@ class StarOverlayView @JvmOverloads constructor(
             canvas.drawPath(path, fillPaint)
 
             // 안내 칩: 이름 · 방향 · 고도 · 거리
-            val chipText = "$name · $dirText · ${sep.toInt()}°"
+            val chipText = if (isPolaris) "★ $name · $dirText · ${sep.toInt()}° 남음"
+                else "$name · $dirText · ${sep.toInt()}°"
             drawPillLabel(canvas, chipText, cx, cy + radius + 34f * density, col, true, density)
         }
     }

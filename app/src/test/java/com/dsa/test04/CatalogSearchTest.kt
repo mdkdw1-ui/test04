@@ -20,7 +20,8 @@ class CatalogSearchTest {
         )
         val m31 = CatalogMessier("M31", 10.6751, 41.2667, 3.4, "s", "안드로메다은하", "Andromeda", "NGC 224", "190x60")
         val m42 = CatalogMessier("M42", 83.85, -5.45, 4.0, "sfr", "오리온 대성운", "Orion Nebula", "NGC 1976", "66x60")
-        CelestialData.setForTest(listOf(star), listOf(con1, con2), listOf(m31, m42))
+        val polaris = CatalogStar(11767, 37.9545, 89.2641, 1.97, "폴라리스", "Polaris", "UMi")
+        CelestialData.setForTest(listOf(star, polaris), listOf(con1, con2), listOf(m31, m42))
     }
 
     @Test fun searchKoreanConstellation() {
@@ -82,5 +83,20 @@ class CatalogSearchTest {
         assertNotNull(m31)
         assertTrue(m31!!.label.contains("M31"))
         assertTrue(m31.label.contains("안드로메다은하"))
+    }
+
+    @Test fun searchPolarisByKoreanAlias() {
+        val results = CatalogSearch.search("북극성")
+        val hit = results.firstOrNull { it.obj.kind == SkyKind.STAR && it.obj.id == "11767" }
+        assertNotNull(hit)
+        assertTrue(hit!!.obj.primaryName == "북극성")
+        // 고정 항목과 일반 항성 항목이 중복되지 않는다
+        assertTrue(results.count { it.obj.id == "11767" } == 1)
+    }
+
+    @Test fun polarisPinnedInDefaultListAndAliasLookup() {
+        assertTrue(CatalogSearch.search("").first().obj.id == "11767")
+        assertNotNull(CelestialData.star("북극성"))
+        assertNotNull(CelestialData.polaris())
     }
 }

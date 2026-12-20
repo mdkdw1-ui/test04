@@ -31,12 +31,18 @@ object CatalogSearch {
             (it.id + it.koreanName + it.englishName + it.designation).lowercase().replace(" ", "")
         } ?: ""
         SkyKind.PLANET -> obj.id + obj.primaryName + obj.secondaryName
-        SkyKind.STAR -> obj.primaryName + obj.secondaryName
+        SkyKind.STAR -> obj.primaryName + obj.secondaryName +
+            if (obj.id == CelestialData.POLARIS_HIP.toString()) "북극성polaris폴라리스" else ""
         else -> obj.primaryName + obj.secondaryName
     }
 
     private fun buildIndex(): List<SearchResult> {
         val out = ArrayList<SearchResult>(700)
+        // 북극성 찾아가기 고정 항목: 검색 첫 화면과 '북극성' 검색 모두에서 바로 안내를 시작할 수 있다.
+        out.add(SearchResult(
+            CelestialData.polarisObject(),
+            "🧭 북극성 찾아가기 — 북쪽 하늘 · 안내 화살표로 방향 안내"
+        ))
         out.add(SearchResult(SkyObject(SkyKind.MOON, "moon", "달 (Moon)"), "🌙 달 — 위상 · 오늘 밤 달이 보이는 방향"))
         out.add(SearchResult(SkyObject(SkyKind.SUN, "sun", "태양"), "☀ 태양 — 일출·일몰 방향"))
         for (id in SolarSystem.PLANET_IDS) {
@@ -54,6 +60,7 @@ object CatalogSearch {
         }
         for (s in CelestialData.stars) {
             if (!s.hasName) continue
+            if (s.hip == CelestialData.POLARIS_HIP) continue // 위 고정 항목과 중복 방지
             val con = CelestialData.constellation(s.constellationId)?.koreanName ?: ""
             val label = buildString {
                 append("★ ").append(s.displayName)

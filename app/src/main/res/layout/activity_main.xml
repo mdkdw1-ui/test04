@@ -173,6 +173,27 @@
             android:textSize="10sp" />
 
         <ImageButton
+            android:id="@+id/polarisBtn"
+            android:layout_width="46dp"
+            android:layout_height="46dp"
+            android:background="@drawable/bg_rail_button"
+            android:contentDescription="북극성 찾아가기"
+            android:elevation="5dp"
+            android:padding="11dp"
+            android:scaleType="centerInside"
+            android:src="@drawable/ic_polaris"
+            app:tint="#FFE8AA" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="5dp"
+            android:text="북극성"
+            android:textColor="#FFE8AA"
+            android:textSize="10sp"
+            android:textStyle="bold" />
+
+        <ImageButton
             android:id="@+id/timeBtn"
             android:layout_width="46dp"
             android:layout_height="46dp"

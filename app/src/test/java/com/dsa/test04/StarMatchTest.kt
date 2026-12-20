@@ -156,6 +156,70 @@ class StarMatchTest {
         assertEquals(190, pooled.lum.max())
     }
 
+    @Test fun rectilinearOverlayPositionMatchesCameraAngle() {
+        // 오버레이가 매칭 예측과 같은 직선투영을 쓰는지: 중심에서 위로
+        // 30도 떨어진 별은 화면 좌표에서 역변환해도 정확히 30도여야 한다.
+        // (선형 투영이면 약 2.4도 중심 쪽으로 그려졌다)
+        val aspect = 1440.0 / 2920.0
+        val pt = StarMatch.projectRectilinear(180.0, 70.0, 180.0, 40.0, 0.0, aspect)!!
+        val tanV = StarMatch.cameraTanHalf(aspect)[1]
+        val impliedDeg = Math.toDegrees(kotlin.math.atan((0.5 - pt[1]) * 2.0 * tanV))
+        assertTrue(abs(impliedDeg - 30.0) < 0.01)
+        assertTrue(abs(pt[0] - 0.5) < 0.001)
+        // 핀치 줌아웃(zoomFactor=2)이면 중심에서의 거리가 절반이 된다
+        val zoomed = StarMatch.projectRectilinear(180.0, 70.0, 180.0, 40.0, 0.0, aspect, 2.0)!!
+        assertTrue(abs((0.5 - zoomed[1]) - (0.5 - pt[1]) / 2.0) < 0.001)
+    }
+
+    @Test fun fourInliersOutOfTenStillMatch() {
+        // 도심: 예측 10개 중 4개만 같은 오차로 모이고 나머지는 잡음과
+        // 짝지어져도, 인라이어 4개면 매치를 수용해야 한다(절반 규칙 완화)
+        val hFov = 60.0; val vFov = 60.0
+        val tanH = tan(Math.toRadians(hFov / 2.0))
+        val tanV = tan(Math.toRadians(vFov / 2.0))
+        fun shiftX(x: Double, deg: Double): Double {
+            val ang = kotlin.math.atan((2.0 * x - 1.0) * tanH) + Math.toRadians(deg)
+            return 0.5 + tan(ang) / (2.0 * tanH)
+        }
+        fun shiftY(y: Double, deg: Double): Double {
+            val ang = kotlin.math.atan((2.0 * y - 1.0) * tanV) + Math.toRadians(deg)
+            return 0.5 + tan(ang) / (2.0 * tanV)
+        }
+        val positions = listOf(
+            0.20 to 0.15, 0.50 to 0.15, 0.80 to 0.15,
+            0.20 to 0.40, 0.50 to 0.40, 0.80 to 0.40,
+            0.20 to 0.65, 0.50 to 0.65, 0.80 to 0.65,
+            0.50 to 0.90
+        )
+        val shifts = listOf(
+            2.0 to 1.0, 2.0 to 1.0, 2.0 to 1.0, 2.0 to 1.0,
+            -3.5 to 2.5, -3.5 to 2.5, -3.5 to 2.5,
+            4.0 to -3.0, 4.0 to -3.0, 4.0 to -3.0
+        )
+        val predicted = positions.mapIndexed { i, p ->
+            StarMatch.PredictedPoint("s$i", p.first, p.second, 0.5 + i * 0.2)
+        }
+        val detected = positions.mapIndexed { i, p ->
+            StarMatch.DetectedPoint(shiftX(p.first, shifts[i].first), shiftY(p.second, shifts[i].second), 230)
+        }
+        val r = StarMatch.estimateResidual(detected, predicted, hFov, vFov)
+        assertNotNull(r)
+        assertEquals(4, r!!.matches)
+        assertTrue(abs(r.dxDeg - 2.0) < 0.01)
+        assertTrue(abs(r.dyDeg - 1.0) < 0.01)
+    }
+
+    @Test fun maxPoolBlock4PreservesStarPeak() {
+        // 원본 프레임에서 block=4로 바로 줄여도 별 피크가 그대로 남아야 한다
+        val w = 1440; val h = 2920
+        val lum = IntArray(w * h) { 40 }
+        lum[1000 * w + 700] = 235
+        val pooled = StarMatch.maxPool(lum, w, h, block = 4)
+        assertEquals(360, pooled.width)
+        assertEquals(730, pooled.height)
+        assertEquals(235, pooled.lum.max())
+    }
+
     @Test fun citySkyWithBrightGroundStillDetects() {
         // 아래쪽 1/3이 밝은 건물/가로등(평균은 높음)이어도 중앙값이 어두우면 검출한다
         val w = 360; val h = 640

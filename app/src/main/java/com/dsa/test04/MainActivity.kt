@@ -122,9 +122,11 @@ class MainActivity : AppCompatActivity() {
     private var autoMatchEnabled = true
     private var autoMatchBusy = false
     private var lastAutoMatchMs = 0L
-    // 잘못된 한 프레임 매치가 화면을 틀지 않게, 첫 보정은 연속 2회 같은 잔차일 때만 적용
+    // 잘못된 한 프레임 매치가 화면을 틀지 않게, 첫 보정은 연속 2회 같은 잔차일 때만 적용.
+    // 중간에 인식 실패(null)가 한 번 끼어도 바로 버리지 않고 5초까지 유효하게 둔다.
     private var pendingResidualDx: Double? = null
     private var pendingResidualDy: Double? = null
+    private var pendingResidualAtMs: Long = 0L
     private var autoMatchLocked = false
     private val autoMatchExecutor = Executors.newSingleThreadExecutor()
     private val autoMatchLoop = object : Runnable {
@@ -748,6 +750,16 @@ class MainActivity : AppCompatActivity() {
 
     // ---------------- 보정 ----------------
     private fun setupCalibration() {
+        // 1.08부터 자기 편각을 자동 반영하므로, 그 전에 수동으로 맞춘
+        // az_offset에는 편각(서울 약 -9도)이 섞여 있어 그대로 두면 이중
+        // 보정이 된다. 첫 실행 때 한 번만 0으로 초기화하고 플래그를 세워,
+        // 이후 새로 맞춘 수동 보정은 지우지 않는다.
+        if (!prefs.getBoolean("az_offset_decl_migrated", false)) {
+            prefs.edit()
+                .putFloat("az_offset", 0f)
+                .putBoolean("az_offset_decl_migrated", true)
+                .apply()
+        }
         val savedOffset = prefs.getFloat("az_offset", 0f)
         overlay.azOffset = savedOffset
         calibLabel.text = String.format(Locale.US, "방위각 보정: %+.1f°", savedOffset)
@@ -770,8 +782,7 @@ class MainActivity : AppCompatActivity() {
             overlay.autoAltOffset = 0f
             overlay.setDetectedMarkers(emptyList())
             lastAutoMatchMs = 0L
-            pendingResidualDx = null
-            pendingResidualDy = null
+            clearPendingResidual()
             autoMatchLocked = false
             updateAutoMatchUi("자동 보정을 초기화했습니다.")
         }
@@ -784,8 +795,7 @@ class MainActivity : AppCompatActivity() {
                 overlay.autoAzOffset = 0f
                 overlay.autoAltOffset = 0f
                 overlay.setDetectedMarkers(emptyList())
-                pendingResidualDx = null
-                pendingResidualDy = null
+                clearPendingResidual()
                 autoMatchLocked = false
                 updateAutoMatchUi("센서 방식만 사용합니다.")
             } else {
@@ -799,6 +809,12 @@ class MainActivity : AppCompatActivity() {
         autoMatchBtn.text = if (autoMatchEnabled) "카메라 별 인식 보정 켜짐" else "카메라 별 인식 보정 꺼짐"
         autoMatchBtn.isSelected = autoMatchEnabled
         if (status != null) autoMatchLabel.text = status
+    }
+
+    private fun clearPendingResidual() {
+        pendingResidualDx = null
+        pendingResidualDy = null
+        pendingResidualAtMs = 0L
     }
 
     /**
@@ -848,27 +864,24 @@ class MainActivity : AppCompatActivity() {
             var detected: List<StarMatch.DetectedPoint> = emptyList()
             var residual: StarMatch.Residual? = null
             try {
-                // 긴 축 1440으로 줄인 뒤 블록 최대값으로 다시 절반 축소한다.
-                // 360으로 평균 축소하면 별 피크가 희석돼 임계값 아래로 떨어진다.
+                // 원본 프레임 휘도에서 블록 최대값으로 바로 축소한다.
+                // bilinear(createScaledBitmap)로 먼저 줄이면 점광원인 별
+                // 피크가 주변 배경과 평균돼 임계값 아래로 떨어지므로,
+                // 어떤 평균 축소도 거치지 않고 maxPool만으로 줄인다.
+                // 블록 크기는 풀링 후 긴 축이 기존과 비슷한 약 720이 되게
+                // 맞춘다(긴 축 2920이면 block=4 → 730).
                 val longSide = maxOf(frame.width, frame.height).coerceAtLeast(1)
-                val scale = 1440.0 / longSide
-                val targetW = (frame.width * scale).toInt().coerceIn(64, 1600)
-                val targetH = (frame.height * scale).toInt().coerceIn(64, 1600)
-                val small = Bitmap.createScaledBitmap(frame, targetW, targetH, true)
-                try {
-                    val pixels = IntArray(targetW * targetH)
-                    small.getPixels(pixels, 0, targetW, 0, 0, targetW, targetH)
-                    val lum = IntArray(pixels.size)
-                    for (i in pixels.indices) {
-                        val c = pixels[i]
-                        lum[i] = (Color.red(c) * 30 + Color.green(c) * 59 + Color.blue(c) * 11) / 100
-                    }
-                    val pooled = StarMatch.maxPool(lum, targetW, targetH, block = 2)
-                    detected = StarMatch.detectBrightPoints(pooled.lum, pooled.width, pooled.height)
-                    residual = StarMatch.estimateResidual(detected, predicted, hFov, vFov)
-                } finally {
-                    if (small !== frame) small.recycle()
+                val block = (longSide / 720.0).roundToInt().coerceIn(2, 6)
+                val pixels = IntArray(frame.width * frame.height)
+                frame.getPixels(pixels, 0, frame.width, 0, 0, frame.width, frame.height)
+                // 별도 휘도 배열을 만들지 않고 같은 배열에 휘도를 덮어쓴다
+                for (i in pixels.indices) {
+                    val c = pixels[i]
+                    pixels[i] = (Color.red(c) * 30 + Color.green(c) * 59 + Color.blue(c) * 11) / 100
                 }
+                val pooled = StarMatch.maxPool(pixels, frame.width, frame.height, block = block)
+                detected = StarMatch.detectBrightPoints(pooled.lum, pooled.width, pooled.height)
+                residual = StarMatch.estimateResidual(detected, predicted, hFov, vFov)
             } catch (_: Exception) {
                 detected = emptyList()
                 residual = null
@@ -884,12 +897,16 @@ class MainActivity : AppCompatActivity() {
                 if (res != null) {
                     val pdx = pendingResidualDx
                     val pdy = pendingResidualDy
+                    // 중간에 인식 실패가 끼어도 5초 안이면 같은 후보로 인정한다
+                    val pendingFresh = pendingResidualAtMs != 0L &&
+                        System.currentTimeMillis() - pendingResidualAtMs <= 5_000L
                     val confirmed = autoMatchLocked ||
-                        (pdx != null && pdy != null &&
+                        (pendingFresh && pdx != null && pdy != null &&
                             kotlin.math.hypot(res.dxDeg - pdx, res.dyDeg - pdy) <= 0.9)
                     if (!confirmed) {
                         pendingResidualDx = res.dxDeg
                         pendingResidualDy = res.dyDeg
+                        pendingResidualAtMs = System.currentTimeMillis()
                         updateAutoMatchUi(
                             String.format(
                                 Locale.US,
@@ -900,8 +917,7 @@ class MainActivity : AppCompatActivity() {
                         overlay.invalidate()
                         return@post
                     }
-                    pendingResidualDx = null
-                    pendingResidualDy = null
+                    clearPendingResidual()
                     autoMatchLocked = true
                     val corr = StarMatch.correctionFor(res, camAlt)
                     // 한 번에 다 움직이지 않고 60%씩, 단계당 최대 1.2도까지만 수렴시킨다
@@ -918,8 +934,13 @@ class MainActivity : AppCompatActivity() {
                         )
                     )
                 } else {
-                    pendingResidualDx = null
-                    pendingResidualDy = null
+                    // 한 번 실패했다고 확인 후보를 버리면 도심에서 연속 2회
+                    // 확인이 거의 성립하지 않는다. 5초가 지난 후보만 버린다.
+                    if (pendingResidualAtMs != 0L &&
+                        System.currentTimeMillis() - pendingResidualAtMs > 5_000L
+                    ) {
+                        clearPendingResidual()
+                    }
                     decayToSensor("밝은 별 인식 대기 중입니다. 센서 방식으로 표시 중입니다.")
                 }
                 overlay.invalidate()

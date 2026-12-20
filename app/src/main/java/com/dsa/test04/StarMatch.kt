@@ -176,14 +176,17 @@ object StarMatch {
 
     /**
      * 별의 방위·고도를 카메라 직선투영(rectilinear) 정규화 좌표로 바꾼다.
-     * 오버레이의 선형 투영(각도 비례)은 화면 가장자리에서 실제 카메라 위치와
-     * 수 도씩 어긋나 매치 잔차가 흩어지므로, 매칭용 예측은 이 투영을 쓴다.
-     * 화면 밖이거나 카메라 뒤쪽이면 null.
+     * 선형 투영(각도 비례)은 화면 가장자리에서 실제 카메라 위치와 수 도씩
+     * 어긋나므로, 매칭용 예측과 오버레이 표시가 모두 이 투영을 쓴다.
+     * zoomFactor는 오버레이 핀치 줌 전용 배율로, 1보다 크면 화각이 넓어져
+     * 별이 중심 쪽으로 모인다(매칭 예측은 기본값 1). 화면 밖이거나
+     * 카메라 뒤쪽이면 null.
      */
     fun projectRectilinear(
         starAzDeg: Double, starAltDeg: Double,
         camAzDeg: Double, camAltDeg: Double,
-        rollDeg: Double, aspect: Double
+        rollDeg: Double, aspect: Double,
+        zoomFactor: Double = 1.0
     ): DoubleArray? {
         val az = Math.toRadians(starAzDeg)
         val alt = Math.toRadians(starAltDeg)
@@ -196,7 +199,10 @@ object StarMatch {
         val fy = cos(calt) * cos(caz)
         val fz = sin(calt)
         val forward = sx * fx + sy * fy + sz * fz
-        if (forward < 0.55) return null // 중심에서 약 57도 이상 벗어남
+        val zoom = if (zoomFactor > 0.05) zoomFactor else 1.0
+        // 줌아웃(zoom>1)에서는 화면 모서리가 중심에서 57도보다 멀어지므로
+        // 절단 기준도 그만큼 늦춘다. zoom=1(매칭)에서는 기존 0.55 그대로다.
+        if (forward < 0.55 / max(1.0, zoom)) return null // 중심에서 약 57도 이상 벗어남
         // 롤 0일 때 화면 오른쪽/위쪽 단위벡터 (동, 북, 위 좌표)
         val r0x = cos(caz); val r0y = -sin(caz); val r0z = 0.0
         // up0 = right0 x forward
@@ -208,8 +214,8 @@ object StarMatch {
         val right = (sx * r0x + sy * r0y + sz * r0z) * cr + (sx * u0x + sy * u0y + sz * u0z) * sr
         val up = -(sx * r0x + sy * r0y + sz * r0z) * sr + (sx * u0x + sy * u0y + sz * u0z) * cr
         val tanHalf = cameraTanHalf(aspect)
-        val nx = 0.5 + (right / forward) / (2.0 * tanHalf[0])
-        val ny = 0.5 - (up / forward) / (2.0 * tanHalf[1])
+        val nx = 0.5 + (right / forward) / (2.0 * tanHalf[0] * zoom)
+        val ny = 0.5 - (up / forward) / (2.0 * tanHalf[1] * zoom)
         return doubleArrayOf(nx, ny)
     }
 
@@ -278,7 +284,11 @@ object StarMatch {
         val medDy = median(offsets.map { it[1] })
         val inliers = offsets.filter { hypot(it[0] - medDx, it[1] - medDy) <= 1.0 }
         if (inliers.size < 3) return null
-        if (inliers.size * 2 < offsets.size) return null // 절반 이상이 한 오차로 모여야 신뢰
+        // 도심에서는 옅은 예측 별이 빛공해에 묻혀 잡음 검출점과 짝지어지므로,
+        // 절반 규칙만으로는 인라이어 4개짜리 정상 매치까지 기각됐다.
+        // 인라이어가 4개 이상이면 절반에 못 미쳐도 수용한다(오매치는 호출 쪽
+        // 연속 2회 확인이 막는다).
+        if (inliers.size < 4 && inliers.size * 2 < offsets.size) return null
 
         val dx = median(inliers.map { it[0] })
         val dy = median(inliers.map { it[1] })

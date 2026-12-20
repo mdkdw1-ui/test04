@@ -57,7 +57,7 @@ class StarOverlayView @JvmOverloads constructor(
 
     /**
      * 지금 화면 안에 있을 밝은 별들의 예측 위치(정규화 좌표). 카메라 매칭용.
-     * 오버레이 선형 투영이 아니라 카메라 직선투영으로 계산하고, 핀치 줌
+     * 오버레이 표시와 같은 카메라 직선투영으로 계산하되, 핀치 줌
      * (오버레이 전용)에는 영향받지 않는다.
      */
     fun predictedBrightStars(maxMag: Double = 2.6): List<StarMatch.PredictedPoint> {
@@ -80,8 +80,10 @@ class StarOverlayView @JvmOverloads constructor(
             if (pt[0] < 0.03 || pt[0] > 0.97 || pt[1] < 0.03 || pt[1] > 0.97) continue
             out.add(StarMatch.PredictedPoint(star.displayName, pt[0], pt[1], star.mag))
         }
-        // 어두운 예측 별이 잡음 검출점을 가로채 잔차를 흩뜨리지 않게 밝은 순으로 제한
-        return out.sortedBy { it.mag }.take(10)
+        // 어두운 예측 별이 잡음 검출점을 가로채 잔차를 흩뜨리지 않게 밝은 순으로 제한.
+        // 10개까지 넣으면 도심에서 옅은 별이 잡음과 짝지어져 인라이어 비율이
+        // 떨어지고 정상 매치가 기각되므로 밝은 순 6개까지만 쓴다.
+        return out.sortedBy { it.mag }.take(6)
     }
 
     /** 실제 카메라 수평 화각(도). 자동 보정 잔차 계산용. */
@@ -190,9 +192,8 @@ class StarOverlayView @JvmOverloads constructor(
     }
 
     fun currentHFovDeg(): Double {
-        // 선형 투영 오버레이의 각도당 픽셀을 카메라 중심부 배율과 맞춘 등가 화각.
-        // 1.07의 세로 50도는 실제 카메라(세로 화면 수평 약 40도)보다 넓어
-        // 오버레이 별이 실제 별보다 중심에 몰려 보였다.
+        // 카메라 중심부 배율(각도당 픽셀)과 맞춘 등가 화각. HUD 표시와
+        // 지평선 clamp·화면 밖 여유 계산에 쓰인다.
         val base = if (width > 0 && height > 0) {
             val tanH = StarMatch.cameraTanHalf(width.toDouble() / height.toDouble())[0]
             Math.toDegrees(2.0 * tanH)
@@ -267,25 +268,41 @@ class StarOverlayView @JvmOverloads constructor(
         fHeightHalf = height / 2.0
     }
 
-    /** 고도·방위각을 화면 좌표로 투영. 프레임 캐시된 상수만 사용해 할당/삼각함수를 최소화한다. */
+    /**
+     * 고도·방위각을 화면 좌표로 투영. 매칭 예측과 같은 카메라 직선투영을
+     * 써서, 자동 보정이 맞춘 별이 오버레이에서도 실제 별 위에 겹치게 한다.
+     * (선형 투영은 중심에서 30도 떨어진 별이 실제 위치보다 약 2.4도
+     * 중심 쪽에 그려졌다.) 핀치 줌은 zoomFactor로 반영한다.
+     * clamp=true(지평선 폴리라인)는 화면 밖 점을 가장자리에 붙여야 하므로
+     * 기존 선형 투영 경로를 그대로 쓴다.
+     */
     private fun projectAltAz(azDeg: Double, altDeg: Double, clamp: Boolean = false): PointF? {
         if (width == 0 || height == 0) return null
-        val camAz = camAzDeg()
-        val camAlt = camAltDeg()
-        var dAz = azDeg - camAz
-        while (dAz > 180.0) dAz -= 360.0
-        while (dAz < -180.0) dAz += 360.0
-        val x = dAz * fCosCamAlt
-        val y = altDeg - camAlt
-        var rx = x * fCosRoll - y * fSinRoll
-        var ry = x * fSinRoll + y * fCosRoll
-        if (!clamp && (abs(rx) > fHFov / 2 + 5 || abs(ry) > fVFov / 2 + 5)) return null
         if (clamp) {
-            rx = rx.coerceIn(-fHFov / 2 + 2, fHFov / 2 - 2)
-            ry = ry.coerceIn(-fVFov / 2 + 2, fVFov / 2 - 2)
+            var dAz = azDeg - camAzDeg()
+            while (dAz > 180.0) dAz -= 360.0
+            while (dAz < -180.0) dAz += 360.0
+            val x = dAz * fCosCamAlt
+            val y = altDeg - camAltDeg()
+            val rx = (x * fCosRoll - y * fSinRoll).coerceIn(-fHFov / 2 + 2, fHFov / 2 - 2)
+            val ry = (x * fSinRoll + y * fCosRoll).coerceIn(-fVFov / 2 + 2, fVFov / 2 - 2)
+            return PointF(
+                (fWidthHalf + rx * fPxPerDegX).toFloat(),
+                (fHeightHalf - ry * fPxPerDegY).toFloat()
+            )
         }
-        val sx = (fWidthHalf + rx * fPxPerDegX).toFloat()
-        val sy = (fHeightHalf - ry * fPxPerDegY).toFloat()
+        val pt = StarMatch.projectRectilinear(
+            azDeg, altDeg, camAzDeg(), camAltDeg(), roll.toDouble(),
+            width.toDouble() / height.toDouble(), zoomFactor
+        ) ?: return null
+        val sx = (pt[0] * width).toFloat()
+        val sy = (pt[1] * height).toFloat()
+        // 기존 선형 투영과 같은 화면 밖 여유(각 방향 5도 상당)까지만 그린다
+        val marginX = (5.0 * fPxPerDegX).toFloat()
+        val marginY = (5.0 * fPxPerDegY).toFloat()
+        if (sx < -marginX || sx > width + marginX || sy < -marginY || sy > height + marginY) {
+            return null
+        }
         return PointF(sx, sy)
     }
 

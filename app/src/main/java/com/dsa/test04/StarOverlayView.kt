@@ -3,8 +3,10 @@ package com.dsa.test04
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PathEffect
 import android.graphics.PointF
 import android.graphics.RectF
 import android.graphics.Typeface
@@ -106,6 +108,8 @@ class StarOverlayView @JvmOverloads constructor(
     var showSun: Boolean = true
     var showHorizon: Boolean = true
     var showStars: Boolean = true
+    // 황도 점선 + 은하수 글로우 밴드 표시(필터 패널의 '황도·은하수', 기본 ON)
+    var showSkyGuides: Boolean = true
     var lat: Double = 0.0
     var lon: Double = 0.0
     var hasLocation: Boolean = false
@@ -129,6 +133,8 @@ class StarOverlayView @JvmOverloads constructor(
     companion object {
         const val MIN_ZOOM = 0.45
         const val MAX_ZOOM = 1.85
+        // 같은 우선순위(③) 안에서 별자리 이름은 1등성 별들의 중간쯤 순서로 둔다.
+        private const val CONSTELLATION_LABEL_ORDER = 1.0f
     }
 
     // ---------- 캐시 ----------
@@ -142,6 +148,16 @@ class StarOverlayView @JvmOverloads constructor(
 
     private class Hit(val obj: SkyObject, val x: Float, val y: Float, val radiusPx: Float, val priority: Int)
     private val hits = ArrayList<Hit>(160)
+
+    // 프레임마다 라벨 후보를 모아 우선순위·충돌 검사 후 배치한다(겹침 방지).
+    private val labelCandidates = ArrayList<LabelCandidate>(96)
+    private val collision = LabelCollisionPolicy()
+
+    // 황도·은하수 적도 단위벡터 캐시(한 번만 계산)
+    private var guideEclipticVecs: DoubleArray = DoubleArray(0)
+    private var guideGalacticVecs: DoubleArray = DoubleArray(0)
+    private var guideDashDensity = -1f
+    private var guideDashEffect: PathEffect? = null
 
     private var lastHudMs = 0L
     private var lastHudAz = Float.NaN
@@ -181,6 +197,10 @@ class StarOverlayView @JvmOverloads constructor(
     private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val reticlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val targetPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val guidePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeJoin = Paint.Join.ROUND
+    }
 
     init { isClickable = true }
 
@@ -326,6 +346,9 @@ class StarOverlayView @JvmOverloads constructor(
         val density = resources.displayMetrics.density
         if (width == 0 || height == 0) return
         hits.clear()
+        labelCandidates.clear()
+        collision.clear()
+        collision.gapPx = 3f * density
 
         if (!CelestialData.isLoaded()) {
             drawCenterMessage(canvas, "천체 카탈로그를 준비하는 중입니다", density)
@@ -344,6 +367,9 @@ class StarOverlayView @JvmOverloads constructor(
             drawCenterMessage(canvas, "위치를 확인하는 중입니다", density)
             return
         }
+
+        // 0) 황도 점선·은하수 글로우 밴드 (별자리 선 뒤에 그려 밤하늘 깊이감을 살린다)
+        drawSkyGuides(canvas, density, m)
 
         // 1) 별자리 선 (+중심 계산)
         var visibleConstellations = 0
@@ -405,7 +431,10 @@ class StarOverlayView @JvmOverloads constructor(
                 if (cp != null) {
                     anyVisible = true
                     if (showConstellationLabels) {
-                        drawPillLabel(canvas, c.koreanName, cp.x, cp.y, lineColor, isSel, density)
+                        addPillLabel(
+                            c.koreanName, cp.x, cp.y, lineColor, isSel, density,
+                            LabelPriority.forConstellation(), CONSTELLATION_LABEL_ORDER
+                        )
                         hits.add(Hit(
                             SkyObject(SkyKind.CONSTELLATION, c.id, c.koreanName, c.latinName),
                             cp.x, cp.y, 62f * density, 1
@@ -438,9 +467,10 @@ class StarOverlayView @JvmOverloads constructor(
                 strokePaint.strokeWidth = 1.4f * density
                 canvas.drawPath(path, strokePaint)
                 val label = if (currentHFovDeg() < 46.0) "${obj.id} ${obj.koreanName}" else obj.id
-                smallTextPaint.textSize = 10.5f * density
-                smallTextPaint.color = col
-                canvas.drawText(label, p.x + s * 1.6f, p.y - s * 1.2f, smallTextPaint)
+                addPlainLabel(
+                    label, p.x + s * 1.6f, p.y - s * 1.2f, col, 10.5f * density, density,
+                    LabelPriority.forMessier(), obj.mag.toFloat()
+                )
                 hits.add(Hit(SkyObject(SkyKind.MESSIER, obj.id, "${obj.id} ${obj.koreanName}", obj.englishName), p.x, p.y, 34f * density, 4))
             }
         }
@@ -493,9 +523,16 @@ class StarOverlayView @JvmOverloads constructor(
                             (star.mag < 3.6 && hFov < 42.0)
                         )
                     if (showName) {
-                        smallTextPaint.textSize = (if (star.mag < 1.5) 11.5f else 10f) * density
-                        smallTextPaint.color = nightColor(200, 222, 255, if (star.mag < 1.5) 235 else 190)
-                        canvas.drawText(star.displayName, p.x + radius + 3.5f * density, p.y + radius + 8f * density, smallTextPaint)
+                        addPlainLabel(
+                            star.displayName,
+                            p.x + radius + 3.5f * density,
+                            p.y + radius + 8f * density,
+                            nightColor(200, 222, 255, if (star.mag < 1.5) 235 else 190),
+                            (if (star.mag < 1.5) 11.5f else 10f) * density,
+                            density,
+                            LabelPriority.forStar(star.mag),
+                            star.mag.toFloat()
+                        )
                     }
                 }
                 if (star.hasName && star.mag <= 3.8) {
@@ -516,7 +553,7 @@ class StarOverlayView @JvmOverloads constructor(
                     canvas.drawCircle(p.x, p.y, 24f * density, glowPaint)
                     fillPaint.color = col
                     canvas.drawCircle(p.x, p.y, 9f * density, fillPaint)
-                    drawPillLabel(canvas, "☀ 태양", p.x, p.y - 28f * density, col, false, density)
+                    addPillLabel("☀ 태양", p.x, p.y - 28f * density, col, false, density, LabelPriority.SOLAR_SYSTEM)
                     if (aa.altitudeDeg > 0.0) {
                         hits.add(Hit(SkyObject(SkyKind.SUN, "sun", "태양"), p.x, p.y, 36f * density, 5))
                     }
@@ -530,7 +567,7 @@ class StarOverlayView @JvmOverloads constructor(
                 val p = projectAltAz(aa.azimuthDeg, aa.altitudeDeg)
                 if (p != null) {
                     drawMoonDisc(canvas, p.x, p.y, 13f * density, mi.illumination.toFloat(), mi.waxing, density)
-                    drawPillLabel(canvas, "달 ${(mi.illumination * 100).toInt()}%", p.x, p.y - 30f * density, moonLabelColor(), false, density)
+                    addPillLabel("달 ${(mi.illumination * 100).toInt()}%", p.x, p.y - 30f * density, moonLabelColor(), false, density, LabelPriority.SOLAR_SYSTEM)
                     hits.add(Hit(SkyObject(SkyKind.MOON, "moon", "달 (Moon)"), p.x, p.y, 38f * density, 5))
                 }
             }
@@ -563,13 +600,16 @@ class StarOverlayView @JvmOverloads constructor(
                     val rw = r * 2.2f
                     canvas.drawOval(p.x - rw, p.y - r * 0.45f, p.x + rw, p.y + r * 0.45f, strokePaint)
                 }
-                drawPillLabel(canvas, "${planet.symbol} ${planet.koName}", p.x, p.y - 24f * density, col, false, density)
+                addPillLabel("${planet.symbol} ${planet.koName}", p.x, p.y - 24f * density, col, false, density, LabelPriority.SOLAR_SYSTEM)
                 hits.add(Hit(SkyObject(SkyKind.PLANET, planet.id, planet.koName, planet.enName), p.x, p.y, 40f * density, 5))
             }
         }
 
         // 5) 찾아가기 화살표 & 선택 강조
         drawTargetGuide(canvas, density)
+
+        // 5-0) 라벨 배치: 우선순위 순으로 충돌 검사 후 겹치면 오프셋 재시도/생략
+        drawPlacedLabels(canvas, density)
 
         // 5-1) 카메라에서 검출한 밝은 별 표시(인식 상태 확인용 작은 링)
         if (detectedMarkers.isNotEmpty()) {
@@ -589,6 +629,166 @@ class StarOverlayView @JvmOverloads constructor(
             lastHudAlt = altitude
             onHudChanged?.invoke(HudState(curAz % 360f, camAltDeg().toFloat(), visibleConstellations, nearestName, currentHFovDeg(), visibleStars))
         }
+    }
+
+    // ---------- 황도·은하수 안내선 ----------
+    private fun ensureGuideCaches() {
+        if (guideEclipticVecs.isEmpty()) guideEclipticVecs = SkyGuideLines.eclipticUnitVectors()
+        if (guideGalacticVecs.isEmpty()) guideGalacticVecs = SkyGuideLines.galacticPlaneUnitVectors()
+    }
+
+    /**
+     * 적도 단위벡터 경로를 현재 시선·직선투영으로 화면 Path로 만든다.
+     * 지평선 아래(-2°)이거나 화면 밖인 구간에서 펜을 떼어 끊긴다.
+     */
+    private fun buildSkyPath(vecs: DoubleArray, m: DoubleArray): Path {
+        val path = Path()
+        val n = vecs.size / 3
+        var penDown = false
+        for (i in 0 until n) {
+            val vx = vecs[i * 3]
+            val vy = vecs[i * 3 + 1]
+            val vz = vecs[i * 3 + 2]
+            val alt = altFromMatrix(m, vx, vy, vz)
+            val p = if (alt > -2.0) projectAltAz(azFromMatrix(m, vx, vy, vz), alt) else null
+            if (p == null) {
+                penDown = false
+            } else if (!penDown) {
+                path.moveTo(p.x, p.y)
+                penDown = true
+            } else {
+                path.lineTo(p.x, p.y)
+            }
+        }
+        return path
+    }
+
+    /**
+     * ① 은하수 밴드: 은하 적도(b=0°) 중심선을 따라 두꺼운 반투명 글로우 3겹
+     * (바깥→안쪽으로 좁고 진하게, 중심 합성 알파 약 28).
+     * ② 황도선: 행성·달·태양이 지나는 길을 얇은 금빛/주황빛 점선으로 표시
+     * (적색 야간모드에서는 어두운 적색 점선).
+     */
+    private fun drawSkyGuides(canvas: Canvas, density: Float, m: DoubleArray) {
+        if (!showSkyGuides) return
+        ensureGuideCaches()
+
+        // ① 은하수 은은한 글로우 밴드
+        val galPath = buildSkyPath(guideGalacticVecs, m)
+        if (!galPath.isEmpty) {
+            val col = if (nightMode) nightColor(150, 170, 255) else Color.rgb(150, 176, 255)
+            val cr = Color.red(col)
+            val cg = Color.green(col)
+            val cb = Color.blue(col)
+            val widthsDp = floatArrayOf(74f, 40f, 16f)
+            val alphas = if (nightMode) intArrayOf(6, 9, 11) else intArrayOf(7, 10, 12)
+            guidePaint.pathEffect = null
+            guidePaint.strokeCap = Paint.Cap.ROUND
+            for (i in 0 until 3) {
+                guidePaint.color = Color.argb(alphas[i], cr, cg, cb)
+                guidePaint.strokeWidth = widthsDp[i] * density
+                canvas.drawPath(galPath, guidePaint)
+            }
+        }
+
+        // ② 황도 점선
+        val ecPath = buildSkyPath(guideEclipticVecs, m)
+        if (!ecPath.isEmpty) {
+            if (guideDashDensity != density) {
+                guideDashEffect = DashPathEffect(floatArrayOf(9f * density, 7f * density), 0f)
+                guideDashDensity = density
+            }
+            guidePaint.pathEffect = guideDashEffect
+            guidePaint.strokeCap = Paint.Cap.BUTT
+            guidePaint.strokeWidth = 1.5f * density
+            guidePaint.color = if (nightMode) nightColor(255, 176, 96, 150) else Color.argb(155, 255, 192, 110)
+            canvas.drawPath(ecPath, guidePaint)
+            guidePaint.pathEffect = null
+        }
+    }
+
+    // ---------- 라벨 수집·겹침 방지 배치 ----------
+    private fun addPillLabel(
+        text: String,
+        cx: Float,
+        cy: Float,
+        color: Int,
+        selected: Boolean,
+        density: Float,
+        priority: Int,
+        order: Float = 0f
+    ) {
+        textPaint.textSize = (if (selected) 16.5f else 13.5f) * density
+        val w = textPaint.measureText(text) + 24f * density
+        val h = (if (selected) 30f else 25f) * density
+        val box = LabelBox(cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2)
+        labelCandidates.add(
+            LabelCandidate(
+                text = text,
+                style = LabelStyle.PILL,
+                anchorX = cx,
+                anchorY = cy,
+                nominal = box,
+                priority = priority,
+                order = order,
+                color = color,
+                textSizePx = textPaint.textSize,
+                selected = selected
+            )
+        )
+    }
+
+    /** 왼쪽 정렬 일반 텍스트 라벨(별 이름·메시에). x, baselineY는 그리기 기준점이다. */
+    private fun addPlainLabel(
+        text: String,
+        x: Float,
+        baselineY: Float,
+        color: Int,
+        textSizePx: Float,
+        density: Float,
+        priority: Int,
+        order: Float = 0f
+    ) {
+        smallTextPaint.textSize = textSizePx
+        val pad = 2f * density
+        val w = smallTextPaint.measureText(text)
+        val box = LabelBox(
+            x - pad,
+            baselineY + smallTextPaint.ascent() - pad,
+            x + w + pad,
+            baselineY + smallTextPaint.descent() + pad
+        )
+        labelCandidates.add(
+            LabelCandidate(
+                text = text,
+                style = LabelStyle.PLAIN,
+                anchorX = x,
+                anchorY = baselineY,
+                nominal = box,
+                priority = priority,
+                order = order,
+                color = color,
+                textSizePx = textSizePx
+            )
+        )
+    }
+
+    private fun drawPlacedLabels(canvas: Canvas, density: Float) {
+        if (labelCandidates.isEmpty()) return
+        for (c in LabelPriority.ordered(labelCandidates)) {
+            val box = collision.tryPlace(c.nominal) ?: continue
+            val dx = box.left - c.nominal.left
+            val dy = box.top - c.nominal.top
+            when (c.style) {
+                LabelStyle.PILL -> drawPillLabel(canvas, c.text, c.anchorX + dx, c.anchorY + dy, c.color, c.selected, density)
+                LabelStyle.PLAIN -> {
+                    smallTextPaint.textSize = c.textSizePx
+                    smallTextPaint.color = c.color
+                    canvas.drawText(c.text, c.anchorX + dx, c.anchorY + dy, smallTextPaint)
+                }
+            }
+        }
+        labelCandidates.clear()
     }
 
     private fun constellationColor(selected: Boolean): Int = if (nightMode) {
@@ -655,6 +855,17 @@ class StarOverlayView @JvmOverloads constructor(
             if (p.x < 0 || p.x > width) continue
             textPaint.color = if (name == "북") nightColor(255, 210, 120) else nightColor(225, 238, 255, 220)
             canvas.drawText(name, p.x, p.y - 12f * density, textPaint)
+            // 방위 이름이 이미 차지한 영역은 다른 라벨이 비켜 가게 예약한다
+            val tw = textPaint.measureText(name)
+            val baseline = p.y - 12f * density
+            collision.reserve(
+                LabelBox(
+                    p.x - tw / 2f - 2f * density,
+                    baseline + textPaint.ascent() - 2f * density,
+                    p.x + tw / 2f + 2f * density,
+                    baseline + textPaint.descent() + 2f * density
+                )
+            )
             linePaint.strokeWidth = 1.6f * density
             canvas.drawLine(p.x, p.y - 5f * density, p.x, p.y + 8f * density, linePaint)
         }
@@ -760,7 +971,8 @@ class StarOverlayView @JvmOverloads constructor(
                 isPolaris -> "★ $name · 화면 안 · 중심까지 ${sep.toInt()}°"
                 else -> "$name · 화면 안 (${sep.toInt()}°)"
             }
-            drawPillLabel(canvas, inLabel, labelX, labelY, col, true, density)
+            // ① 최우선: 사용자가 찾아가는 타겟/북극성 라벨은 겹침 검사보다 먼저 자리를 잡는다
+            addPillLabel(inLabel, labelX, labelY, col, true, density, LabelPriority.TARGET)
         } else {
             // 화면 밖: 중심 둘레 방향 화살표
             var dAz = aa.azimuthDeg - camAz
@@ -798,7 +1010,7 @@ class StarOverlayView @JvmOverloads constructor(
             // 안내 칩: 이름 · 방향 · 고도 · 거리
             val chipText = if (isPolaris) "★ $name · $dirText · ${sep.toInt()}° 남음"
                 else "$name · $dirText · ${sep.toInt()}°"
-            drawPillLabel(canvas, chipText, cx, cy + radius + 34f * density, col, true, density)
+            addPillLabel(chipText, cx, cy + radius + 34f * density, col, true, density, LabelPriority.TARGET)
         }
     }
 

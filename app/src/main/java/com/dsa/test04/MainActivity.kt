@@ -725,6 +725,7 @@ class MainActivity : AppCompatActivity() {
         bindFilter(findViewById(R.id.fMessierBtn), "messier", false) { overlay.showMessier = it }
         bindFilter(findViewById(R.id.fMessierAllBtn), "messier_all", false) { overlay.messierAllMagnitudes = it }
         bindFilter(findViewById(R.id.fHorizonBtn), "horizon", true) { overlay.showHorizon = it }
+        bindFilter(findViewById(R.id.fGuidesBtn), "sky_guides", true) { overlay.showSkyGuides = it }
     }
 
     private fun bindFilter(btn: Button, key: String, default: Boolean, apply: (Boolean) -> Unit) {

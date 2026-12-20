@@ -38,12 +38,16 @@ class StarOverlayView @JvmOverloads constructor(
     var altitude: Float = 0f
     var roll: Float = 0f
     var azOffset: Float = 0f
+    // 자기 편각(도). 센서 방위각은 자북 기준이라 진북 기준 별 위치와 맞추려면 더해야 한다.
+    // 서울은 약 -9도로, 빼먹으면 오버레이 전체가 그만큼 틀어지고 자동 보정 탐색 범위(6도)도 벗어난다.
+    var declinationDeg: Float = 0f
     // 카메라 별 인식 자동 보정(수동 azOffset과 합산). 인식 실패가 이어지면 0으로 되돌아간다.
     var autoAzOffset: Float = 0f
     var autoAltOffset: Float = 0f
     private var detectedMarkers: List<StarMatch.DetectedPoint> = emptyList()
 
-    fun camAzDeg(): Double = (azimuth + azOffset + autoAzOffset).toDouble()
+    fun camAzDeg(): Double =
+        StarMatch.trueAzimuthDeg(azimuth.toDouble(), declinationDeg.toDouble()) + azOffset + autoAzOffset
     fun camAltDeg(): Double = (altitude + autoAltOffset).toDouble()
 
     fun setDetectedMarkers(points: List<StarMatch.DetectedPoint>) {
@@ -51,12 +55,16 @@ class StarOverlayView @JvmOverloads constructor(
         invalidate()
     }
 
-    /** 지금 화면 안에 있을 밝은 별들의 예측 위치(정규화 좌표). 카메라 매칭용. */
+    /**
+     * 지금 화면 안에 있을 밝은 별들의 예측 위치(정규화 좌표). 카메라 매칭용.
+     * 오버레이 선형 투영이 아니라 카메라 직선투영으로 계산하고, 핀치 줌
+     * (오버레이 전용)에는 영향받지 않는다.
+     */
     fun predictedBrightStars(maxMag: Double = 2.6): List<StarMatch.PredictedPoint> {
         if (!hasLocation || !CelestialData.isLoaded() || width == 0 || height == 0) return emptyList()
         ensureCaches()
-        updateProjectionCache()
         val m = Astronomy.equatorialToHorizontalMatrix(simTimeMs, lat, lon)
+        val aspect = width.toDouble() / height.toDouble()
         val out = ArrayList<StarMatch.PredictedPoint>()
         val stars = CelestialData.stars
         for (si in stars.indices) {
@@ -65,14 +73,25 @@ class StarOverlayView @JvmOverloads constructor(
             val vx = starVecs[si * 3]; val vy = starVecs[si * 3 + 1]; val vz = starVecs[si * 3 + 2]
             val sAlt = altFromMatrix(m, vx, vy, vz)
             if (sAlt < 2.0) continue
-            val pt = projectAltAz(azFromMatrix(m, vx, vy, vz), sAlt) ?: continue
-            val nx = pt.x / width.toDouble()
-            val ny = pt.y / height.toDouble()
-            if (nx < 0.03 || nx > 0.97 || ny < 0.03 || ny > 0.97) continue
-            out.add(StarMatch.PredictedPoint(star.displayName, nx, ny, star.mag))
+            val pt = StarMatch.projectRectilinear(
+                azFromMatrix(m, vx, vy, vz), sAlt,
+                camAzDeg(), camAltDeg(), roll.toDouble(), aspect
+            ) ?: continue
+            if (pt[0] < 0.03 || pt[0] > 0.97 || pt[1] < 0.03 || pt[1] > 0.97) continue
+            out.add(StarMatch.PredictedPoint(star.displayName, pt[0], pt[1], star.mag))
         }
-        return out.sortedBy { it.mag }
+        // 어두운 예측 별이 잡음 검출점을 가로채 잔차를 흩뜨리지 않게 밝은 순으로 제한
+        return out.sortedBy { it.mag }.take(10)
     }
+
+    /** 실제 카메라 수평 화각(도). 자동 보정 잔차 계산용. */
+    fun cameraHFovDeg(): Double =
+        if (width > 0 && height > 0) StarMatch.cameraHFovDeg(width.toDouble() / height.toDouble()) else 40.0
+
+    /** 실제 카메라 수직 화각(도). 자동 보정 잔차 계산용. */
+    fun cameraVFovDeg(): Double =
+        if (width > 0 && height > 0) StarMatch.cameraVFovDeg(width.toDouble() / height.toDouble()) else 72.0
+
     var nightMode: Boolean = false
         set(value) { field = value; invalidate() }
     var showConstellationLines: Boolean = true
@@ -171,7 +190,13 @@ class StarOverlayView @JvmOverloads constructor(
     }
 
     fun currentHFovDeg(): Double {
-        val base = if (width > height && width > 0) 72.0 else 50.0
+        // 선형 투영 오버레이의 각도당 픽셀을 카메라 중심부 배율과 맞춘 등가 화각.
+        // 1.07의 세로 50도는 실제 카메라(세로 화면 수평 약 40도)보다 넓어
+        // 오버레이 별이 실제 별보다 중심에 몰려 보였다.
+        val base = if (width > 0 && height > 0) {
+            val tanH = StarMatch.cameraTanHalf(width.toDouble() / height.toDouble())[0]
+            Math.toDegrees(2.0 * tanH)
+        } else 42.0
         return base * zoomFactor
     }
 

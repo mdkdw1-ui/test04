@@ -1,8 +1,11 @@
 package com.dsa.test04
 
-import kotlin.math.abs
+import kotlin.math.atan
+import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
+import kotlin.math.sin
+import kotlin.math.tan
 
 /**
  * 카메라 화면에서 밝은 별을 검출해 센서 계산 위치와의 오차를 추정하는 순수 로직.
@@ -32,12 +35,12 @@ object StarMatch {
      */
     fun detectBrightPoints(lum: IntArray, w: Int, h: Int, maxPoints: Int = 40): List<DetectedPoint> {
         if (w < 32 || h < 32 || lum.size < w * h) return emptyList()
-        var sum = 0L
-        for (i in 0 until w * h) sum += lum[i]
-        val mean = sum.toDouble() / (w * h)
-        if (mean > 95.0) return emptyList() // 너무 밝은 장면: 별 검출 불가
+        // 평균은 화면 아래쪽 가로등·건물 불빛에 끌려가므로 중앙값으로 하늘 밝기를 본다.
+        // (1.07은 평균 95 초과면 무조건 포기해, 지평선이 걸친 도심 프레임에서 검출이 막혔다)
+        val median = medianLuminance(lum, w * h)
+        if (median > 115.0) return emptyList() // 너무 밝은 장면: 별 검출 불가
 
-        val threshold = max(105.0, mean + 55.0)
+        val threshold = max(100.0, median + 48.0)
         val candidates = ArrayList<DetectedPoint>()
         val border = 6
         for (y in border until h - border) {
@@ -74,7 +77,7 @@ object StarMatch {
                 }
                 if (ringCount == 0) continue
                 val ring = ringSum.toDouble() / ringCount
-                if (v - ring < 38.0) continue
+                if (v - ring < 32.0) continue
                 if (ring > v * 0.78) continue
                 // 링 어느 방향이든 밝으면 넓은 빛 덩어리의 가장자리로 보고 탈락
                 if (ringMax > v * 0.75) continue
@@ -101,6 +104,122 @@ object StarMatch {
         return kept
     }
 
+    /** 휘도 히스토그램 중앙값(0..255). */
+    fun medianLuminance(lum: IntArray, count: Int = lum.size): Double {
+        val n = count.coerceIn(0, lum.size)
+        if (n == 0) return 0.0
+        val hist = IntArray(256)
+        for (i in 0 until n) hist[lum[i].coerceIn(0, 255)]++
+        var acc = 0
+        val half = n / 2
+        for (v in 0..255) {
+            acc += hist[v]
+            if (acc > half) return v.toDouble()
+        }
+        return 255.0
+    }
+
+    data class PooledFrame(val lum: IntArray, val width: Int, val height: Int)
+
+    /**
+     * 블록 최대값 축소. 평균 축소(createScaledBitmap)는 점광원인 별의 피크를
+     * 블록 면적만큼 희석해 검출 임계값 아래로 떨어뜨리므로, 블록 안 최대값을
+     * 남겨 피크를 보존한다.
+     */
+    fun maxPool(lum: IntArray, w: Int, h: Int, block: Int = 2): PooledFrame {
+        if (block <= 1 || w < block || h < block || lum.size < w * h) {
+            return PooledFrame(lum.copyOf(w * h), w, h)
+        }
+        val ow = w / block
+        val oh = h / block
+        val out = IntArray(ow * oh)
+        for (oy in 0 until oh) {
+            for (ox in 0 until ow) {
+                var m = 0
+                val baseX = ox * block
+                val baseY = oy * block
+                for (dy in 0 until block) {
+                    val row = (baseY + dy) * w + baseX
+                    for (dx in 0 until block) {
+                        val v = lum[row + dx]
+                        if (v > m) m = v
+                    }
+                }
+                out[oy * ow + ox] = m
+            }
+        }
+        return PooledFrame(out, ow, oh)
+    }
+
+    /**
+     * 후면 메인 카메라(대각 화각 약 85도, 4:3 센서)의 긴 축 절반 tan 값.
+     * tan(85/2) * 0.8 = 0.733. 화면 종횡비로 잘린(FILL_CENTER) 뒤에도
+     * 긴 축 방향 화각은 이 값으로 유지된다고 본다.
+     */
+    const val TAN_HALF_LONG_AXIS = 0.733
+
+    /** 화면 종횡비(w/h)에 대한 카메라 수평·수직 절반 화각의 tan 값 쌍. */
+    fun cameraTanHalf(aspect: Double): DoubleArray {
+        val a = if (aspect > 0.05 && aspect < 20.0) aspect else 0.5
+        val tanH = TAN_HALF_LONG_AXIS * minOf(1.0, a)
+        val tanV = TAN_HALF_LONG_AXIS * minOf(1.0, 1.0 / a)
+        return doubleArrayOf(tanH, tanV)
+    }
+
+    /** 실제 카메라 수평 화각(도). 오버레이 선형 화각이 아니라 카메라 화각이다. */
+    fun cameraHFovDeg(aspect: Double): Double =
+        Math.toDegrees(2.0 * atan(cameraTanHalf(aspect)[0]))
+
+    /** 실제 카메라 수직 화각(도). */
+    fun cameraVFovDeg(aspect: Double): Double =
+        Math.toDegrees(2.0 * atan(cameraTanHalf(aspect)[1]))
+
+    /**
+     * 별의 방위·고도를 카메라 직선투영(rectilinear) 정규화 좌표로 바꾼다.
+     * 오버레이의 선형 투영(각도 비례)은 화면 가장자리에서 실제 카메라 위치와
+     * 수 도씩 어긋나 매치 잔차가 흩어지므로, 매칭용 예측은 이 투영을 쓴다.
+     * 화면 밖이거나 카메라 뒤쪽이면 null.
+     */
+    fun projectRectilinear(
+        starAzDeg: Double, starAltDeg: Double,
+        camAzDeg: Double, camAltDeg: Double,
+        rollDeg: Double, aspect: Double
+    ): DoubleArray? {
+        val az = Math.toRadians(starAzDeg)
+        val alt = Math.toRadians(starAltDeg)
+        val sx = cos(alt) * sin(az)
+        val sy = cos(alt) * cos(az)
+        val sz = sin(alt)
+        val caz = Math.toRadians(camAzDeg)
+        val calt = Math.toRadians(camAltDeg)
+        val fx = cos(calt) * sin(caz)
+        val fy = cos(calt) * cos(caz)
+        val fz = sin(calt)
+        val forward = sx * fx + sy * fy + sz * fz
+        if (forward < 0.55) return null // 중심에서 약 57도 이상 벗어남
+        // 롤 0일 때 화면 오른쪽/위쪽 단위벡터 (동, 북, 위 좌표)
+        val r0x = cos(caz); val r0y = -sin(caz); val r0z = 0.0
+        // up0 = right0 x forward
+        val u0x = r0y * fz - r0z * fy
+        val u0y = r0z * fx - r0x * fz
+        val u0z = r0x * fy - r0y * fx
+        val roll = Math.toRadians(rollDeg)
+        val cr = cos(roll); val sr = sin(roll)
+        val right = (sx * r0x + sy * r0y + sz * r0z) * cr + (sx * u0x + sy * u0y + sz * u0z) * sr
+        val up = -(sx * r0x + sy * r0y + sz * r0z) * sr + (sx * u0x + sy * u0y + sz * u0z) * cr
+        val tanHalf = cameraTanHalf(aspect)
+        val nx = 0.5 + (right / forward) / (2.0 * tanHalf[0])
+        val ny = 0.5 - (up / forward) / (2.0 * tanHalf[1])
+        return doubleArrayOf(nx, ny)
+    }
+
+    /** 자북 기준 방위각에 편각을 더해 진북 기준 방위각으로 바꾼다. */
+    fun trueAzimuthDeg(magneticAzDeg: Double, declinationDeg: Double): Double {
+        var v = (magneticAzDeg + declinationDeg) % 360.0
+        if (v < 0) v += 360.0
+        return v
+    }
+
     private val RING_DX = intArrayOf(4, 3, 0, -3, -4, -3, 0, 3)
     private val RING_DY = intArrayOf(0, 3, 4, 3, 0, -3, -4, -3)
 
@@ -117,6 +236,8 @@ object StarMatch {
     ): Residual? {
         if (detected.size < 3 || predicted.size < 3) return null
         if (hFovDeg <= 0 || vFovDeg <= 0) return null
+        val tanHalfH = tan(Math.toRadians(hFovDeg / 2.0))
+        val tanHalfV = tan(Math.toRadians(vFovDeg / 2.0))
 
         // 밝은 예측 별부터 가장 가까운 검출점과 짝짓는다(검출점 재사용 금지)
         val used = BooleanArray(detected.size)
@@ -128,8 +249,16 @@ object StarMatch {
             var bestDy = 0.0
             for (i in detected.indices) {
                 if (used[i]) continue
-                val dx = (detected[i].x - p.x) * hFovDeg
-                val dy = (detected[i].y - p.y) * vFovDeg
+                // 정규화 좌표 차이를 직선투영 역변환으로 각도 차이로 바꾼다.
+                // (선형 곱셈은 가장자리에서 잔차를 부풀린다)
+                val dx = Math.toDegrees(
+                    atan((2.0 * detected[i].x - 1.0) * tanHalfH) -
+                        atan((2.0 * p.x - 1.0) * tanHalfH)
+                )
+                val dy = Math.toDegrees(
+                    atan((2.0 * detected[i].y - 1.0) * tanHalfV) -
+                        atan((2.0 * p.y - 1.0) * tanHalfV)
+                )
                 val d = hypot(dx, dy)
                 if (d < bestDist) {
                     bestDist = d

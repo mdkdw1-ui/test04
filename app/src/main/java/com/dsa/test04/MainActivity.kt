@@ -10,6 +10,7 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.hardware.GeomagneticField
 import android.hardware.display.DisplayManager
 import android.location.Location
 import android.location.LocationListener
@@ -121,6 +122,10 @@ class MainActivity : AppCompatActivity() {
     private var autoMatchEnabled = true
     private var autoMatchBusy = false
     private var lastAutoMatchMs = 0L
+    // 잘못된 한 프레임 매치가 화면을 틀지 않게, 첫 보정은 연속 2회 같은 잔차일 때만 적용
+    private var pendingResidualDx: Double? = null
+    private var pendingResidualDy: Double? = null
+    private var autoMatchLocked = false
     private val autoMatchExecutor = Executors.newSingleThreadExecutor()
     private val autoMatchLoop = object : Runnable {
         override fun run() {
@@ -252,6 +257,9 @@ class MainActivity : AppCompatActivity() {
         }
 
         previewView.scaleType = PreviewView.ScaleType.FILL_CENTER
+        // 기본 PERFORMANCE(SurfaceView)에서는 PreviewView.bitmap이 비동기 PixelCopy라
+        // 즉시 읽으면 빈 프레임이 돌아와 별 검출이 항상 실패한다. TextureView로 고정한다.
+        previewView.implementationMode = PreviewView.ImplementationMode.COMPATIBLE
         overlay.onObjectTapped = { obj -> onObjectSelected(obj, autoTarget = false) }
         overlay.onHudChanged = { state -> updateHud(state) }
 
@@ -510,6 +518,14 @@ class MainActivity : AppCompatActivity() {
         lastLon = location.longitude
         overlay.lat = lastLat
         overlay.lon = lastLon
+        // 센서 방위각(자북)을 진북으로 바꾸는 편각. 서울 약 -9도.
+        try {
+            overlay.declinationDeg = GeomagneticField(
+                lastLat.toFloat(), lastLon.toFloat(),
+                location.altitude.toFloat(), System.currentTimeMillis()
+            ).declination
+        } catch (_: Exception) {
+        }
         overlay.hasLocation = true
         cachedSunDayKey = ""
         refreshSkyHud()
@@ -754,6 +770,9 @@ class MainActivity : AppCompatActivity() {
             overlay.autoAltOffset = 0f
             overlay.setDetectedMarkers(emptyList())
             lastAutoMatchMs = 0L
+            pendingResidualDx = null
+            pendingResidualDy = null
+            autoMatchLocked = false
             updateAutoMatchUi("자동 보정을 초기화했습니다.")
         }
         autoMatchEnabled = prefs.getBoolean("auto_match", true)
@@ -765,6 +784,9 @@ class MainActivity : AppCompatActivity() {
                 overlay.autoAzOffset = 0f
                 overlay.autoAltOffset = 0f
                 overlay.setDetectedMarkers(emptyList())
+                pendingResidualDx = null
+                pendingResidualDy = null
+                autoMatchLocked = false
                 updateAutoMatchUi("센서 방식만 사용합니다.")
             } else {
                 updateAutoMatchUi("밝은 별을 찾으면 방향 오차를 자동으로 맞춥니다.")
@@ -793,6 +815,9 @@ class MainActivity : AppCompatActivity() {
                 overlay.autoAltOffset *= 0.7f
                 if (abs(overlay.autoAzOffset) < 0.05f) overlay.autoAzOffset = 0f
                 if (abs(overlay.autoAltOffset) < 0.05f) overlay.autoAltOffset = 0f
+                if (overlay.autoAzOffset == 0f && overlay.autoAltOffset == 0f) {
+                    autoMatchLocked = false
+                }
                 overlay.setDetectedMarkers(emptyList())
             }
             updateAutoMatchUi(reason)
@@ -815,54 +840,86 @@ class MainActivity : AppCompatActivity() {
             decayToSensor("카메라 화면을 읽는 중입니다.")
             return
         }
-        val targetW = 360
-        val targetH = (frame.height * targetW / frame.width.coerceAtLeast(1)).coerceIn(120, 720)
-        val small = try {
-            Bitmap.createScaledBitmap(frame, targetW, targetH, true)
-        } catch (_: Exception) { null }
-        if (small == null) {
-            frame.recycle()
-            return
-        }
-        if (small !== frame) frame.recycle()
-        val pixels = IntArray(targetW * targetH)
-        try {
-            small.getPixels(pixels, 0, targetW, 0, 0, targetW, targetH)
-        } catch (_: Exception) {
-            small.recycle()
-            return
-        }
-        small.recycle()
-        val lum = IntArray(pixels.size)
-        for (i in pixels.indices) {
-            val c = pixels[i]
-            lum[i] = (Color.red(c) * 30 + Color.green(c) * 59 + Color.blue(c) * 11) / 100
-        }
-        val hFov = overlay.currentHFovDeg()
-        val vFov = if (overlay.width > 0) hFov * overlay.height / overlay.width else hFov
+        val hFov = overlay.cameraHFovDeg()
+        val vFov = overlay.cameraVFovDeg()
         val camAlt = overlay.camAltDeg()
         autoMatchBusy = true
         autoMatchExecutor.execute {
-            val detected = StarMatch.detectBrightPoints(lum, targetW, targetH)
-            val residual = StarMatch.estimateResidual(detected, predicted, hFov, vFov)
+            var detected: List<StarMatch.DetectedPoint> = emptyList()
+            var residual: StarMatch.Residual? = null
+            try {
+                // 긴 축 1440으로 줄인 뒤 블록 최대값으로 다시 절반 축소한다.
+                // 360으로 평균 축소하면 별 피크가 희석돼 임계값 아래로 떨어진다.
+                val longSide = maxOf(frame.width, frame.height).coerceAtLeast(1)
+                val scale = 1440.0 / longSide
+                val targetW = (frame.width * scale).toInt().coerceIn(64, 1600)
+                val targetH = (frame.height * scale).toInt().coerceIn(64, 1600)
+                val small = Bitmap.createScaledBitmap(frame, targetW, targetH, true)
+                try {
+                    val pixels = IntArray(targetW * targetH)
+                    small.getPixels(pixels, 0, targetW, 0, 0, targetW, targetH)
+                    val lum = IntArray(pixels.size)
+                    for (i in pixels.indices) {
+                        val c = pixels[i]
+                        lum[i] = (Color.red(c) * 30 + Color.green(c) * 59 + Color.blue(c) * 11) / 100
+                    }
+                    val pooled = StarMatch.maxPool(lum, targetW, targetH, block = 2)
+                    detected = StarMatch.detectBrightPoints(pooled.lum, pooled.width, pooled.height)
+                    residual = StarMatch.estimateResidual(detected, predicted, hFov, vFov)
+                } finally {
+                    if (small !== frame) small.recycle()
+                }
+            } catch (_: Exception) {
+                detected = emptyList()
+                residual = null
+            } finally {
+                frame.recycle()
+            }
+            val found = detected
+            val res = residual
             handler.post {
                 autoMatchBusy = false
                 if (!autoMatchEnabled) return@post
-                overlay.setDetectedMarkers(detected)
-                if (residual != null) {
-                    val corr = StarMatch.correctionFor(residual, camAlt)
-                    // 한 번에 다 움직이지 않고 60%씩 수렴시켜 흔들림을 막는다
-                    overlay.autoAzOffset = (overlay.autoAzOffset + corr[0].toFloat() * 0.6f).coerceIn(-8f, 8f)
-                    overlay.autoAltOffset = (overlay.autoAltOffset + corr[1].toFloat() * 0.6f).coerceIn(-6f, 6f)
+                overlay.setDetectedMarkers(found)
+                if (res != null) {
+                    val pdx = pendingResidualDx
+                    val pdy = pendingResidualDy
+                    val confirmed = autoMatchLocked ||
+                        (pdx != null && pdy != null &&
+                            kotlin.math.hypot(res.dxDeg - pdx, res.dyDeg - pdy) <= 0.9)
+                    if (!confirmed) {
+                        pendingResidualDx = res.dxDeg
+                        pendingResidualDy = res.dyDeg
+                        updateAutoMatchUi(
+                            String.format(
+                                Locale.US,
+                                "카메라 별 %d개 후보 · 한 번 더 확인 중입니다.",
+                                res.matches
+                            )
+                        )
+                        overlay.invalidate()
+                        return@post
+                    }
+                    pendingResidualDx = null
+                    pendingResidualDy = null
+                    autoMatchLocked = true
+                    val corr = StarMatch.correctionFor(res, camAlt)
+                    // 한 번에 다 움직이지 않고 60%씩, 단계당 최대 1.2도까지만 수렴시킨다
+                    val stepAz = (corr[0].toFloat() * 0.6f).coerceIn(-1.2f, 1.2f)
+                    val stepAlt = (corr[1].toFloat() * 0.6f).coerceIn(-1.2f, 1.2f)
+                    overlay.autoAzOffset = (overlay.autoAzOffset + stepAz).coerceIn(-5f, 5f)
+                    overlay.autoAltOffset = (overlay.autoAltOffset + stepAlt).coerceIn(-4f, 4f)
                     lastAutoMatchMs = System.currentTimeMillis()
                     updateAutoMatchUi(
                         String.format(
                             Locale.US,
                             "카메라 별 %d개 매치 · 자동 보정 방위 %+.1f° 고도 %+.1f°",
-                            residual.matches, overlay.autoAzOffset, overlay.autoAltOffset
+                            res.matches, overlay.autoAzOffset, overlay.autoAltOffset
                         )
                     )
                 } else {
+                    pendingResidualDx = null
+                    pendingResidualDy = null
                     decayToSensor("밝은 별 인식 대기 중입니다. 센서 방식으로 표시 중입니다.")
                 }
                 overlay.invalidate()

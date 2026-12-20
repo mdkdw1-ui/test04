@@ -38,6 +38,41 @@ class StarOverlayView @JvmOverloads constructor(
     var altitude: Float = 0f
     var roll: Float = 0f
     var azOffset: Float = 0f
+    // 카메라 별 인식 자동 보정(수동 azOffset과 합산). 인식 실패가 이어지면 0으로 되돌아간다.
+    var autoAzOffset: Float = 0f
+    var autoAltOffset: Float = 0f
+    private var detectedMarkers: List<StarMatch.DetectedPoint> = emptyList()
+
+    fun camAzDeg(): Double = (azimuth + azOffset + autoAzOffset).toDouble()
+    fun camAltDeg(): Double = (altitude + autoAltOffset).toDouble()
+
+    fun setDetectedMarkers(points: List<StarMatch.DetectedPoint>) {
+        detectedMarkers = points
+        invalidate()
+    }
+
+    /** 지금 화면 안에 있을 밝은 별들의 예측 위치(정규화 좌표). 카메라 매칭용. */
+    fun predictedBrightStars(maxMag: Double = 2.6): List<StarMatch.PredictedPoint> {
+        if (!hasLocation || !CelestialData.isLoaded() || width == 0 || height == 0) return emptyList()
+        ensureCaches()
+        updateProjectionCache()
+        val m = Astronomy.equatorialToHorizontalMatrix(simTimeMs, lat, lon)
+        val out = ArrayList<StarMatch.PredictedPoint>()
+        val stars = CelestialData.stars
+        for (si in stars.indices) {
+            val star = stars[si]
+            if (star.mag > maxMag) continue
+            val vx = starVecs[si * 3]; val vy = starVecs[si * 3 + 1]; val vz = starVecs[si * 3 + 2]
+            val sAlt = altFromMatrix(m, vx, vy, vz)
+            if (sAlt < 2.0) continue
+            val pt = projectAltAz(azFromMatrix(m, vx, vy, vz), sAlt) ?: continue
+            val nx = pt.x / width.toDouble()
+            val ny = pt.y / height.toDouble()
+            if (nx < 0.03 || nx > 0.97 || ny < 0.03 || ny > 0.97) continue
+            out.add(StarMatch.PredictedPoint(star.displayName, nx, ny, star.mag))
+        }
+        return out.sortedBy { it.mag }
+    }
     var nightMode: Boolean = false
         set(value) { field = value; invalidate() }
     var showConstellationLines: Boolean = true
@@ -196,7 +231,7 @@ class StarOverlayView @JvmOverloads constructor(
 
     private fun updateProjectionCache() {
         val rollRad = Math.toRadians(-roll.toDouble())
-        fCosCamAlt = cos(Math.toRadians(altitude.toDouble()))
+        fCosCamAlt = cos(Math.toRadians(camAltDeg()))
         fCosRoll = cos(rollRad)
         fSinRoll = sin(rollRad)
         fHFov = currentHFovDeg()
@@ -210,8 +245,8 @@ class StarOverlayView @JvmOverloads constructor(
     /** 고도·방위각을 화면 좌표로 투영. 프레임 캐시된 상수만 사용해 할당/삼각함수를 최소화한다. */
     private fun projectAltAz(azDeg: Double, altDeg: Double, clamp: Boolean = false): PointF? {
         if (width == 0 || height == 0) return null
-        val camAz = (azimuth + azOffset).toDouble()
-        val camAlt = altitude.toDouble()
+        val camAz = camAzDeg()
+        val camAlt = camAltDeg()
         var dAz = azDeg - camAz
         while (dAz > 180.0) dAz -= 360.0
         while (dAz < -180.0) dAz += 360.0
@@ -272,8 +307,8 @@ class StarOverlayView @JvmOverloads constructor(
         var visibleConstellations = 0
         var nearestName: String? = null
         var nearestDist = Double.MAX_VALUE
-        val camAz = (azimuth + azOffset).toDouble()
-        val camAlt = altitude.toDouble()
+        val camAz = camAzDeg()
+        val camAlt = camAltDeg()
         val selected = selectedConstellation
 
         for (ci in CelestialData.constellations.indices) {
@@ -494,14 +529,23 @@ class StarOverlayView @JvmOverloads constructor(
         // 5) 찾아가기 화살표 & 선택 강조
         drawTargetGuide(canvas, density)
 
+        // 5-1) 카메라에서 검출한 밝은 별 표시(인식 상태 확인용 작은 링)
+        if (detectedMarkers.isNotEmpty()) {
+            strokePaint.color = if (nightMode) Color.argb(200, 255, 90, 90) else Color.argb(210, 120, 255, 170)
+            strokePaint.strokeWidth = 1.4f * density
+            for (d in detectedMarkers) {
+                canvas.drawCircle((d.x * width).toFloat(), (d.y * height).toFloat(), 7f * density, strokePaint)
+            }
+        }
+
         // 6) HUD 콜백
         val t = System.currentTimeMillis()
-        val curAz = (azimuth + azOffset + 360f) % 360f
+        val curAz = ((camAzDeg() % 360.0 + 360.0) % 360.0).toFloat()
         if (t - lastHudMs >= 220 || abs(curAz - lastHudAz) > 1.5f || abs(altitude - lastHudAlt) > 1.0f) {
             lastHudMs = t
             lastHudAz = curAz
             lastHudAlt = altitude
-            onHudChanged?.invoke(HudState(curAz % 360f, altitude, visibleConstellations, nearestName, currentHFovDeg(), visibleStars))
+            onHudChanged?.invoke(HudState(curAz % 360f, camAltDeg().toFloat(), visibleConstellations, nearestName, currentHFovDeg(), visibleStars))
         }
     }
 
@@ -534,7 +578,7 @@ class StarOverlayView @JvmOverloads constructor(
     private fun drawHorizon(canvas: Canvas, density: Float) {
         if (!showHorizon) return
         if (abs(altitude) > 72f) return
-        val camAz = (azimuth + azOffset).toDouble()
+        val camAz = camAzDeg()
         val pts = ArrayList<PointF>(37)
         var a = -90.0
         while (a <= 90.0) {
@@ -637,8 +681,8 @@ class StarOverlayView @JvmOverloads constructor(
         val aa = t.altAz(simTimeMs, lat, lon) ?: return
         val name = t.primaryName
         val col = nightColor(255, 214, 110)
-        val camAz = (azimuth + azOffset).toDouble()
-        val camAlt = altitude.toDouble()
+        val camAz = camAzDeg()
+        val camAlt = camAltDeg()
         val sep = Astronomy.angularSeparationDeg(camAlt, camAz, aa.altitudeDeg, aa.azimuthDeg)
         val p = if (aa.altitudeDeg > -0.5) projectAltAz(aa.azimuthDeg, aa.altitudeDeg) else null
         val dirText = buildString {

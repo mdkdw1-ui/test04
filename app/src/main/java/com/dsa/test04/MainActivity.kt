@@ -59,6 +59,7 @@ import java.util.Locale
 import java.util.TimeZone
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import java.util.concurrent.Executors
 
 class MainActivity : AppCompatActivity() {
 
@@ -73,6 +74,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var calibSeek: SeekBar
     private lateinit var calibLabel: TextView
     private lateinit var calibCard: LinearLayout
+    private lateinit var autoMatchBtn: Button
+    private lateinit var autoMatchLabel: TextView
     private lateinit var nightBtn: ImageButton
     private lateinit var timeBtn: ImageButton
     private lateinit var filterBtn: ImageButton
@@ -115,6 +118,16 @@ class MainActivity : AppCompatActivity() {
     private var cameraProvider: ProcessCameraProvider? = null
     private var started = false
     private var shutterSound: MediaActionSound? = null
+    private var autoMatchEnabled = true
+    private var autoMatchBusy = false
+    private var lastAutoMatchMs = 0L
+    private val autoMatchExecutor = Executors.newSingleThreadExecutor()
+    private val autoMatchLoop = object : Runnable {
+        override fun run() {
+            runAutoMatchOnce()
+            handler.postDelayed(this, 1400L)
+        }
+    }
 
     private val handler = Handler(Looper.getMainLooper())
     private var detailTick = 0
@@ -202,6 +215,8 @@ class MainActivity : AppCompatActivity() {
         calibSeek = findViewById(R.id.calibSeek)
         calibLabel = findViewById(R.id.calibLabel)
         calibCard = findViewById(R.id.calibCard)
+        autoMatchBtn = findViewById(R.id.autoMatchBtn)
+        autoMatchLabel = findViewById(R.id.autoMatchLabel)
         nightBtn = findViewById(R.id.nightBtn)
         timeBtn = findViewById(R.id.timeBtn)
         filterBtn = findViewById(R.id.filterBtn)
@@ -309,6 +324,8 @@ class MainActivity : AppCompatActivity() {
         } catch (_: Exception) {
         }
         sensorHelper?.displayRotation = currentDisplayRotation()
+        handler.removeCallbacks(autoMatchLoop)
+        handler.postDelayed(autoMatchLoop, 900L)
         if (started) {
             sensorHelper?.start()
             requestLocationUpdates()
@@ -320,6 +337,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPause() {
         super.onPause()
+        handler.removeCallbacks(autoMatchLoop)
         handler.removeCallbacks(ticker)
         try {
             displayManager().unregisterDisplayListener(displayListener)
@@ -345,6 +363,7 @@ class MainActivity : AppCompatActivity() {
         } catch (_: Exception) {
         }
         shutterSound = null
+        autoMatchExecutor.shutdownNow()
     }
 
     private fun displayManager(): DisplayManager =
@@ -731,6 +750,123 @@ class MainActivity : AppCompatActivity() {
         })
         findViewById<Button>(R.id.resetCalibBtn).setOnClickListener {
             calibSeek.progress = 300
+            overlay.autoAzOffset = 0f
+            overlay.autoAltOffset = 0f
+            overlay.setDetectedMarkers(emptyList())
+            lastAutoMatchMs = 0L
+            updateAutoMatchUi("자동 보정을 초기화했습니다.")
+        }
+        autoMatchEnabled = prefs.getBoolean("auto_match", true)
+        updateAutoMatchUi(null)
+        autoMatchBtn.setOnClickListener {
+            autoMatchEnabled = !autoMatchEnabled
+            prefs.edit().putBoolean("auto_match", autoMatchEnabled).apply()
+            if (!autoMatchEnabled) {
+                overlay.autoAzOffset = 0f
+                overlay.autoAltOffset = 0f
+                overlay.setDetectedMarkers(emptyList())
+                updateAutoMatchUi("센서 방식만 사용합니다.")
+            } else {
+                updateAutoMatchUi("밝은 별을 찾으면 방향 오차를 자동으로 맞춥니다.")
+            }
+            overlay.invalidate()
+        }
+    }
+
+    private fun updateAutoMatchUi(status: String?) {
+        autoMatchBtn.text = if (autoMatchEnabled) "카메라 별 인식 보정 켜짐" else "카메라 별 인식 보정 꺼짐"
+        autoMatchBtn.isSelected = autoMatchEnabled
+        if (status != null) autoMatchLabel.text = status
+    }
+
+    /**
+     * 카메라 미리보기 프레임에서 밝은 별을 검출해 예측 위치와 비교하고,
+     * 공통 오차만큼 방향을 보정한다. 인식이 안 되면 보정량을 서서히
+     * 0으로 되돌려 센서 방식으로 자연스럽게 돌아간다.
+     */
+    private fun runAutoMatchOnce() {
+        if (!autoMatchEnabled || autoMatchBusy || !started) return
+        val now = System.currentTimeMillis()
+        fun decayToSensor(reason: String) {
+            if (lastAutoMatchMs != 0L && now - lastAutoMatchMs > 10_000L) {
+                overlay.autoAzOffset *= 0.7f
+                overlay.autoAltOffset *= 0.7f
+                if (abs(overlay.autoAzOffset) < 0.05f) overlay.autoAzOffset = 0f
+                if (abs(overlay.autoAltOffset) < 0.05f) overlay.autoAltOffset = 0f
+                overlay.setDetectedMarkers(emptyList())
+            }
+            updateAutoMatchUi(reason)
+        }
+        when {
+            timeOverrideMs != null -> { decayToSensor("시간 이동 중에는 카메라 보정을 쉽니다."); return }
+            !overlay.hasLocation -> { decayToSensor("위치 확인 후 카메라 보정을 시작합니다."); return }
+            abs(overlay.roll) > 25f -> { decayToSensor("폰을 세우면 카메라 보정이 동작합니다."); return }
+            overlay.altitude > 72f || overlay.altitude < -5f -> {
+                decayToSensor("하늘을 비추면 카메라 보정이 동작합니다."); return
+            }
+        }
+        val predicted = overlay.predictedBrightStars()
+        if (predicted.size < 3) {
+            decayToSensor("화면 안 밝은 별이 적어 센서 방식으로 표시 중입니다.")
+            return
+        }
+        val frame = try { previewView.bitmap } catch (_: Exception) { null }
+        if (frame == null) {
+            decayToSensor("카메라 화면을 읽는 중입니다.")
+            return
+        }
+        val targetW = 360
+        val targetH = (frame.height * targetW / frame.width.coerceAtLeast(1)).coerceIn(120, 720)
+        val small = try {
+            Bitmap.createScaledBitmap(frame, targetW, targetH, true)
+        } catch (_: Exception) { null }
+        if (small == null) {
+            frame.recycle()
+            return
+        }
+        if (small !== frame) frame.recycle()
+        val pixels = IntArray(targetW * targetH)
+        try {
+            small.getPixels(pixels, 0, targetW, 0, 0, targetW, targetH)
+        } catch (_: Exception) {
+            small.recycle()
+            return
+        }
+        small.recycle()
+        val lum = IntArray(pixels.size)
+        for (i in pixels.indices) {
+            val c = pixels[i]
+            lum[i] = (Color.red(c) * 30 + Color.green(c) * 59 + Color.blue(c) * 11) / 100
+        }
+        val hFov = overlay.currentHFovDeg()
+        val vFov = if (overlay.width > 0) hFov * overlay.height / overlay.width else hFov
+        val camAlt = overlay.camAltDeg()
+        autoMatchBusy = true
+        autoMatchExecutor.execute {
+            val detected = StarMatch.detectBrightPoints(lum, targetW, targetH)
+            val residual = StarMatch.estimateResidual(detected, predicted, hFov, vFov)
+            handler.post {
+                autoMatchBusy = false
+                if (!autoMatchEnabled) return@post
+                overlay.setDetectedMarkers(detected)
+                if (residual != null) {
+                    val corr = StarMatch.correctionFor(residual, camAlt)
+                    // 한 번에 다 움직이지 않고 60%씩 수렴시켜 흔들림을 막는다
+                    overlay.autoAzOffset = (overlay.autoAzOffset + corr[0].toFloat() * 0.6f).coerceIn(-8f, 8f)
+                    overlay.autoAltOffset = (overlay.autoAltOffset + corr[1].toFloat() * 0.6f).coerceIn(-6f, 6f)
+                    lastAutoMatchMs = System.currentTimeMillis()
+                    updateAutoMatchUi(
+                        String.format(
+                            Locale.US,
+                            "카메라 별 %d개 매치 · 자동 보정 방위 %+.1f° 고도 %+.1f°",
+                            residual.matches, overlay.autoAzOffset, overlay.autoAltOffset
+                        )
+                    )
+                } else {
+                    decayToSensor("밝은 별 인식 대기 중입니다. 센서 방식으로 표시 중입니다.")
+                }
+                overlay.invalidate()
+            }
         }
     }
 

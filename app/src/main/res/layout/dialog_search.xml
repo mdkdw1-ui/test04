@@ -10,7 +10,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:background="@drawable/bg_search_input"
-        android:hint="별자리·별·행성·메시에 (예: 오리온, 베가, 목성, M31)"
+        android:hint="별자리·별·행성·메시에 (예: 오리온, ㅇㄹㅇ, 베가, M31)"
         android:imeOptions="actionSearch"
         android:inputType="text"
         android:paddingStart="14dp"
@@ -29,4 +29,29 @@
         android:layout_marginTop="8dp"
         android:divider="#33A8C8FF"
         android:dividerHeight="1dp" />
+
+    <TextView
+        android:id="@+id/searchEmpty"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:gravity="center"
+        android:lineSpacingMultiplier="1.3"
+        android:paddingStart="12dp"
+        android:paddingTop="54dp"
+        android:paddingEnd="12dp"
+        android:paddingBottom="54dp"
+        android:text="검색 결과가 없습니다\n다른 이름이나 초성(예: ㅇㄹㅇ), HIP 번호로 검색해 보세요."
+        android:textColor="#9FB6DD"
+        android:textSize="13sp"
+        android:visibility="gone" />
+
+    <TextView
+        android:id="@+id/searchHint"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:text="초성(ㅇㄹㅇ) · 영문 · HIP 번호 검색 지원 · 내장 카탈로그라 인터넷 없이 동작합니다"
+        android:textColor="#8AA2CC"
+        android:textSize="10.5sp" />
 </LinearLayout>

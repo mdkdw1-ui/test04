@@ -349,9 +349,14 @@ class StarOverlayView @JvmOverloads constructor(
         labelCandidates.clear()
         collision.clear()
         collision.gapPx = 3f * density
+        // v1.12: 카메라 영상 위에서도 글자가 묻히지 않게 라벨에 어두운 그림자를 깐다.
+        textPaint.setShadowLayer(3.2f * density, 0f, 1.2f * density, Color.BLACK)
+        smallTextPaint.setShadowLayer(2.6f * density, 0f, 1f * density, Color.BLACK)
 
         if (!CelestialData.isLoaded()) {
-            drawCenterMessage(canvas, "천체 카탈로그를 준비하는 중입니다", density)
+            val msg = if (CelestialData.loadError != null) "천체 카탈로그를 불러오지 못했습니다"
+            else "천체 카탈로그를 준비하는 중입니다"
+            drawCenterMessage(canvas, msg, density)
             return
         }
         ensureCaches()
@@ -527,8 +532,8 @@ class StarOverlayView @JvmOverloads constructor(
                             star.displayName,
                             p.x + radius + 3.5f * density,
                             p.y + radius + 8f * density,
-                            nightColor(200, 222, 255, if (star.mag < 1.5) 235 else 190),
-                            (if (star.mag < 1.5) 11.5f else 10f) * density,
+                            nightColor(200, 222, 255, if (star.mag < 1.5) 245 else 210),
+                            (if (star.mag < 1.5) 12f else 10.5f) * density,
                             density,
                             LabelPriority.forStar(star.mag),
                             star.mag.toFloat()
@@ -805,14 +810,19 @@ class StarOverlayView @JvmOverloads constructor(
         val h = (if (selected) 30f else 25f) * density
         val rect = RectF(cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2)
         pillPaint.style = Paint.Style.FILL
-        pillPaint.color = if (nightMode) Color.argb(175, 34, 4, 4) else Color.argb(150, 6, 12, 32)
+        // v1.12: 밝은 카메라 영상·별 위에서도 읽히도록 알약 배경을 조금 더 진하게 깐다.
+        pillPaint.color = if (nightMode) Color.argb(192, 30, 4, 4) else Color.argb(176, 4, 9, 26)
         canvas.drawRoundRect(rect, h / 2, h / 2, pillPaint)
         pillPaint.style = Paint.Style.STROKE
-        pillPaint.strokeWidth = 1.1f * density
-        pillPaint.color = Color.argb(if (selected) 235 else 125, Color.red(color), Color.green(color), Color.blue(color))
+        pillPaint.strokeWidth = (if (selected) 1.5f else 1.1f) * density
+        pillPaint.color = Color.argb(if (selected) 240 else 155, Color.red(color), Color.green(color), Color.blue(color))
         canvas.drawRoundRect(rect, h / 2, h / 2, pillPaint)
         pillPaint.style = Paint.Style.FILL
-        textPaint.color = if (nightMode) nightColor(255, 190, 170) else (if (selected) Color.rgb(255, 236, 180) else Color.WHITE)
+        textPaint.color = if (nightMode) {
+            if (selected) nightColor(255, 232, 205) else nightColor(255, 190, 170)
+        } else {
+            if (selected) Color.rgb(255, 236, 180) else Color.WHITE
+        }
         val baseline = cy - (textPaint.descent() + textPaint.ascent()) / 2
         canvas.drawText(text, cx, baseline, textPaint)
     }

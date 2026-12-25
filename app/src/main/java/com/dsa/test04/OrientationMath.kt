@@ -174,8 +174,16 @@ object OrientationMath {
 /**
  * 적응형 저역통과 필터. 짐벌락(수직 응시) 근처에서는 방위각·롤을 이전 값으로 고정해
  * 화면이 갑자기 튀는 현상을 막는다.
+ *
+ * v1.12: 손떨림으로 생기는 아주 작은 흔들림(기본 0.06도 미만)은 무시하는 deadband를
+ * 두어, 폰을 세워 두었을 때 별 오버레이가 미세하게 떨리지 않게 한다. 짐벌락
+ * 근처에서는 방위·롤의 큰 흔들림이 고도 필터 계수를 키우지 않도록 고도 변화만으로
+ * 계수를 계산한다.
  */
-class OrientationFilter(private val baseAlpha: Float = 0.14f) {
+class OrientationFilter(
+    private val baseAlpha: Float = 0.14f,
+    private val jitterDeadbandDeg: Float = 0.06f
+) {
     var azimuthDeg: Float = Float.NaN
         private set
     var altitudeDeg: Float = Float.NaN
@@ -203,18 +211,22 @@ class OrientationFilter(private val baseAlpha: Float = 0.14f) {
         val dAz = OrientationMath.wrap180(raw.azimuthDeg - azimuthDeg)
         val dAlt = raw.altitudeDeg - altitudeDeg
         val dRoll = OrientationMath.wrap180(raw.rollDeg - rollDeg)
-        val speed = sqrt(dAz * dAz + dAlt * dAlt + dRoll * dRoll)
-        val a = OrientationMath.adaptiveAlpha(speed, baseAlpha)
 
         if (raw.nearVertical) {
             // 짐벌락: 방위각·롤은 유지하고 고도만 갱신
+            if (abs(dAlt) < jitterDeadbandDeg) return current(true)
+            val a = OrientationMath.adaptiveAlpha(abs(dAlt), baseAlpha)
             altitudeDeg += a * dAlt
-        } else {
-            azimuthDeg = OrientationMath.lerpAngle(azimuthDeg, raw.azimuthDeg, a)
-            altitudeDeg += a * dAlt
-            rollDeg = OrientationMath.lerpAngle(rollDeg + 180f, raw.rollDeg + 180f, a) - 180f
+            return current(true)
         }
-        return current(raw.nearVertical)
+
+        val speed = sqrt(dAz * dAz + dAlt * dAlt + dRoll * dRoll)
+        if (speed < jitterDeadbandDeg) return current(false)
+        val a = OrientationMath.adaptiveAlpha(speed, baseAlpha)
+        azimuthDeg = OrientationMath.lerpAngle(azimuthDeg, raw.azimuthDeg, a)
+        altitudeDeg += a * dAlt
+        rollDeg = OrientationMath.lerpAngle(rollDeg + 180f, raw.rollDeg + 180f, a) - 180f
+        return current(false)
     }
 
     private fun current(nearVertical: Boolean) = CameraOrientation(

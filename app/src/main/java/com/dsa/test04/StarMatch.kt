@@ -1,5 +1,6 @@
 package com.dsa.test04
 
+import kotlin.math.abs
 import kotlin.math.atan
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -315,5 +316,65 @@ object StarMatch {
         val sorted = values.sorted()
         val n = sorted.size
         return if (n % 2 == 1) sorted[n / 2] else (sorted[n / 2 - 1] + sorted[n / 2]) / 2.0
+    }
+}
+
+/**
+ * 카메라 별 인식 자동 보정의 적용 판정(v1.12).
+ *
+ * - 카메라 프레임은 비동기로 처리되므로, 예측 시점과 비교 시점의 카메라 방향이
+ *   달라진 프레임은 버린다(움직이는 중에 엉뚱한 보정이 누적되는 것을 막는다).
+ * - 별 6개 이상이 RMS 0.2도 안으로 모인 강한 매치는 한 번 더 확인하지 않고 바로 적용한다.
+ * - 그 밖에는 5초 안에 같은 오차(0.9도 이내)가 두 번 연속 들어오면 적용한다.
+ */
+object AutoMatchPolicy {
+    const val CONFIRM_TOLERANCE_DEG = 0.9
+    const val CONFIRM_WINDOW_MS = 5_000L
+    const val MAX_ORIENTATION_DRIFT_DEG = 2.5
+    const val HIGH_CONFIDENCE_MATCHES = 6
+    const val HIGH_CONFIDENCE_RMS_DEG = 0.2
+    const val MAX_RESIDUAL_DEG = 6.0
+
+    enum class Decision { APPLY, PENDING, DISCARD }
+
+    /** 강한 매치: 별 6개 이상, RMS 0.2도 이하, 오차가 탐색 범위(6도) 안. */
+    fun isHighConfidence(res: StarMatch.Residual): Boolean =
+        res.matches >= HIGH_CONFIDENCE_MATCHES &&
+            res.rmsDeg <= HIGH_CONFIDENCE_RMS_DEG &&
+            abs(res.dxDeg) <= MAX_RESIDUAL_DEG &&
+            abs(res.dyDeg) <= MAX_RESIDUAL_DEG
+
+    /** 예측 시점의 카메라 방향과 지금 방향의 각거리가 허용 드리프트 안인지. */
+    fun isFrameStillValid(
+        captureAzDeg: Double,
+        captureAltDeg: Double,
+        nowAzDeg: Double,
+        nowAltDeg: Double,
+        maxDriftDeg: Double = MAX_ORIENTATION_DRIFT_DEG
+    ): Boolean =
+        Astronomy.angularSeparationDeg(captureAltDeg, captureAzDeg, nowAltDeg, nowAzDeg) <= maxDriftDeg
+
+    /**
+     * 잔차 판정.
+     * @param pendingAgeMs 이전 후보를 기록한 뒤 지난 시간(ms). 후보가 없으면 null.
+     * @param driftValid 프레임을 잡은 뒤 카메라가 거의 움직이지 않았으면 true.
+     */
+    fun decide(
+        res: StarMatch.Residual?,
+        locked: Boolean,
+        pendingDx: Double?,
+        pendingDy: Double?,
+        pendingAgeMs: Long?,
+        driftValid: Boolean
+    ): Decision {
+        if (res == null) return Decision.DISCARD
+        if (!driftValid) return Decision.DISCARD
+        if (locked) return Decision.APPLY
+        if (isHighConfidence(res)) return Decision.APPLY
+        if (pendingDx != null && pendingDy != null && pendingAgeMs != null &&
+            pendingAgeMs >= 0L && pendingAgeMs <= CONFIRM_WINDOW_MS &&
+            hypot(res.dxDeg - pendingDx, res.dyDeg - pendingDy) <= CONFIRM_TOLERANCE_DEG
+        ) return Decision.APPLY
+        return Decision.PENDING
     }
 }

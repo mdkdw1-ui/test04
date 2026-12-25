@@ -44,6 +44,13 @@ class SensorHelper(
             }
         }
 
+    /** 마지막으로 보고된 나침반(회전벡터·자기장) 정확도. SensorManager.SENSOR_STATUS_* 값, 모르면 -1. */
+    var compassAccuracy: Int = -1
+        private set
+
+    /** 정확도가 바뀔 때(센서 스레드) 호출된다. 호출 쪽에서 메인 스레드로 옮겨 UI를 갱신한다. */
+    var onCompassAccuracy: ((Int) -> Unit)? = null
+
     val hasCompass: Boolean
         get() = rotationSensor != null || magnetometer != null
 
@@ -53,6 +60,7 @@ class SensorHelper(
         hasAccel = false
         hasMag = false
         listening = true
+        compassAccuracy = -1
         useRotationVector = false
         useGameRotationVector = false
 
@@ -122,6 +130,15 @@ class SensorHelper(
     }
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {
-        // 정확도가 떨어졌다고 필터를 초기화하면 오히려 값이 튀므로, 기존 저역통과 흐름을 유지한다.
+        // 정확도가 떨어졌다고 필터를 초기화하면 오히려 값이 튀므로, 기존 저역통과 흐름은 유지하고
+        // UI가 '나침반 보정 필요' 힌트를 띄울 수 있도록 정확도만 알린다.
+        val type = sensor?.type ?: return
+        if (type != Sensor.TYPE_ROTATION_VECTOR && type != Sensor.TYPE_GAME_ROTATION_VECTOR &&
+            type != Sensor.TYPE_MAGNETIC_FIELD
+        ) return
+        if (accuracy != compassAccuracy) {
+            compassAccuracy = accuracy
+            onCompassAccuracy?.invoke(accuracy)
+        }
     }
 }

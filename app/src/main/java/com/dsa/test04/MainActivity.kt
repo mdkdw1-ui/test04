@@ -7,9 +7,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.hardware.GeomagneticField
 import android.hardware.display.DisplayManager
 import android.location.Location
@@ -44,6 +46,7 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
@@ -81,6 +84,11 @@ class MainActivity : AppCompatActivity() {
     private lateinit var timeBtn: ImageButton
     private lateinit var filterBtn: ImageButton
     private lateinit var calibBtn: View
+    private lateinit var settingsChip: ImageButton
+    private lateinit var hudHeader: LinearLayout
+    private lateinit var hudToggle: TextView
+    private lateinit var hudDetails: LinearLayout
+    private lateinit var hudSensorTip: TextView
 
     private lateinit var hudDirection: TextView
     private lateinit var hudInfo: TextView
@@ -114,6 +122,21 @@ class MainActivity : AppCompatActivity() {
     private var cachedSunDayKey = ""
     private var cachedSunTimes: SunTimes? = null
 
+    // v1.12: HUD 접기·위치 안내·나침반 정확도·야간 촬영 노출·설정 화면 상태
+    private var hudCollapsed = false
+    private var locationRequestedAt = 0L
+    private var lastCompassAccuracy = -1
+    private var cameraDeniedHard = false
+    private var locationDeniedHard = false
+    private var camera: Camera? = null
+    private var exposureSupported = false
+    private var exposureMin = 0
+    private var exposureMax = 0
+    private var exposureStep = 0.0
+    private var suppressExposureSeek = false
+    private var settingsDialog: AlertDialog? = null
+    private var settingsView: View? = null
+
     private var sensorHelper: SensorHelper? = null
     private var locationManager: LocationManager? = null
     private var cameraProvider: ProcessCameraProvider? = null
@@ -143,9 +166,11 @@ class MainActivity : AppCompatActivity() {
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
+            cameraDeniedHard = false
             requestLocationPermission()
         } else {
-            showPermissionOverlay("카메라 권한이 필요합니다.\n별을 비추는 카메라를 사용할 수 없습니다.", true)
+            cameraDeniedHard = !shouldShowRequestPermissionRationale(Manifest.permission.CAMERA)
+            showPrompt(PermissionGuidance.cameraDenied(cameraDeniedHard))
         }
     }
 
@@ -155,11 +180,14 @@ class MainActivity : AppCompatActivity() {
         val fine = results[Manifest.permission.ACCESS_FINE_LOCATION] == true
         val coarse = results[Manifest.permission.ACCESS_COARSE_LOCATION] == true
         if (fine || coarse) {
+            locationDeniedHard = false
             hidePermissionOverlay()
             startServicesIfPossible()
             refreshSkyHud()
         } else {
-            showPermissionOverlay("위치 권한이 필요합니다.\n현재 위치의 밤하늘을 계산하는 데만 사용합니다.", true)
+            locationDeniedHard = !shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION) &&
+                !shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_COARSE_LOCATION)
+            showPrompt(PermissionGuidance.locationDenied(locationDeniedHard))
         }
     }
 
@@ -228,6 +256,11 @@ class MainActivity : AppCompatActivity() {
         timeBtn = findViewById(R.id.timeBtn)
         filterBtn = findViewById(R.id.filterBtn)
         calibBtn = findViewById(R.id.calibBtn)
+        settingsChip = findViewById(R.id.settingsChip)
+        hudHeader = findViewById(R.id.hudHeader)
+        hudToggle = findViewById(R.id.hudToggle)
+        hudDetails = findViewById(R.id.hudDetails)
+        hudSensorTip = findViewById(R.id.hudSensorTip)
 
         hudDirection = findViewById(R.id.hudDirection)
         hudInfo = findViewById(R.id.hudInfo)
@@ -295,10 +328,21 @@ class MainActivity : AppCompatActivity() {
         setupNightMode()
         setupRailButtons()
 
+        hudCollapsed = prefs.getBoolean("hud_collapsed", false)
+        applyHudCollapsed()
+        hudHeader.setOnClickListener { toggleHudCollapsed() }
+        settingsChip.setOnClickListener { showSettingsDialog() }
+
         permissionBtn.setOnClickListener {
             when {
-                !hasCameraPermission() -> cameraPermLauncher.launch(Manifest.permission.CAMERA)
-                !hasLocationPermission() -> requestLocationPermission()
+                !hasCameraPermission() -> {
+                    if (cameraDeniedHard) openAppSettings()
+                    else cameraPermLauncher.launch(Manifest.permission.CAMERA)
+                }
+                !hasLocationPermission() -> {
+                    if (locationDeniedHard) openAppSettings()
+                    else requestLocationPermission()
+                }
                 else -> {
                     hidePermissionOverlay()
                     startServicesIfPossible()
@@ -316,10 +360,10 @@ class MainActivity : AppCompatActivity() {
             hidePermissionOverlay()
             startServicesIfPossible()
         } else if (!hasCameraPermission()) {
-            showPermissionOverlay("별을 비추는 카메라와 현재 위치가 필요합니다.\n권한은 이 기기 안에서만 사용됩니다.", false)
+            showPrompt(PermissionGuidance.bothMissing())
             cameraPermLauncher.launch(Manifest.permission.CAMERA)
         } else {
-            showPermissionOverlay("현재 위치의 밤하늘을 계산하려면 위치 권한이 필요합니다.", false)
+            showPrompt(PermissionGuidance.locationDenied(false))
             requestLocationPermission()
         }
     }
@@ -340,7 +384,10 @@ class MainActivity : AppCompatActivity() {
             sensorHelper?.start()
             requestLocationUpdates()
         }
-        if (hasCameraPermission() && hasLocationPermission() && !started) {
+        if (!hasCameraPermission() || !hasLocationPermission()) {
+            syncPermissionOverlayAfterResume()
+        } else if (!started) {
+            hidePermissionOverlay()
             startServicesIfPossible()
         }
     }
@@ -368,6 +415,7 @@ class MainActivity : AppCompatActivity() {
         } catch (_: Exception) {
         }
         cameraProvider = null
+        camera = null
         try {
             shutterSound?.release()
         } catch (_: Exception) {
@@ -418,14 +466,25 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun showPermissionOverlay(message: String, showSettings: Boolean) {
-        permissionText.text = message
-        settingsBtn.visibility = if (showSettings) View.VISIBLE else View.GONE
+    private fun showPrompt(prompt: PermissionGuidance.Prompt) {
+        permissionText.text = prompt.message
+        permissionBtn.text = prompt.buttonLabel
+        settingsBtn.visibility = if (prompt.showSettings) View.VISIBLE else View.GONE
         permissionOverlay.visibility = View.VISIBLE
     }
 
     private fun hidePermissionOverlay() {
         permissionOverlay.visibility = View.GONE
+    }
+
+    /** 앱 설정에서 일부 권한만 허용하고 돌아왔을 때 안내를 갱신한다. */
+    private fun syncPermissionOverlayAfterResume() {
+        if (permissionOverlay.visibility != View.VISIBLE) return
+        if (!hasCameraPermission()) {
+            showPrompt(PermissionGuidance.cameraDenied(cameraDeniedHard))
+        } else if (!hasLocationPermission()) {
+            showPrompt(PermissionGuidance.locationDenied(locationDeniedHard))
+        }
     }
 
     private fun openAppSettings() {
@@ -459,11 +518,27 @@ class MainActivity : AppCompatActivity() {
                 val preview = Preview.Builder().build()
                 preview.setSurfaceProvider(previewView.surfaceProvider)
                 provider.unbindAll()
-                provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, preview)
+                val bound = provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, preview)
+                camera = bound
+                applySavedExposure(bound)
             } catch (e: Exception) {
-                Toast.makeText(this, "카메라를 시작하지 못했습니다: ${e.message}", Toast.LENGTH_SHORT).show()
+                onCameraStartFailed(e.message ?: e.javaClass.simpleName)
             }
         }, ContextCompat.getMainExecutor(this))
+    }
+
+    /** 카메라 시작 실패: 무한 재시도를 막고 안내 오버레이로 다시 시도할 수 있게 한다. */
+    private fun onCameraStartFailed(detail: String?) {
+        started = false
+        camera = null
+        try {
+            cameraProvider?.unbindAll()
+        } catch (_: Exception) {
+        }
+        cameraProvider = null
+        sensorHelper?.stop()
+        stopLocationUpdates()
+        showPrompt(PermissionGuidance.cameraStartFailed(detail))
     }
 
     private fun startSensors() {
@@ -478,6 +553,9 @@ class MainActivity : AppCompatActivity() {
                 orientation.rollDeg
             )
         }
+        helper.onCompassAccuracy = { accuracy ->
+            runOnUiThread { updateCompassTip(accuracy) }
+        }
         helper.displayRotation = currentDisplayRotation()
         sensorHelper = helper
         helper.start()
@@ -486,6 +564,7 @@ class MainActivity : AppCompatActivity() {
     @SuppressLint("MissingPermission")
     private fun requestLocationUpdates() {
         if (!hasLocationPermission()) return
+        locationRequestedAt = System.currentTimeMillis()
         val lm = getSystemService(Context.LOCATION_SERVICE) as LocationManager
         locationManager = lm
         val providers = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
@@ -547,6 +626,26 @@ class MainActivity : AppCompatActivity() {
         hudInfo.text = "화면 안 별자리 ${state.visibleConstellations}개 · 별 ${state.visibleStars}개 · 화각 ${state.fovDeg.roundToInt()}°$nearest\n$loc"
     }
 
+    /** 나침반(회전벡터·자기장) 정확도가 낮으면 HUD에 8자 흔들기 안내를 띄운다. */
+    private fun updateCompassTip(accuracy: Int) {
+        lastCompassAccuracy = accuracy
+        val tip = CompassGuidance.tip(accuracy)
+        hudSensorTip.text = tip ?: ""
+        hudSensorTip.visibility = if (tip != null) View.VISIBLE else View.GONE
+        refreshSettingsUi()
+    }
+
+    private fun locationProviderEnabled(): Boolean {
+        return try {
+            val lm = locationManager
+                ?: (getSystemService(Context.LOCATION_SERVICE) as LocationManager).also { locationManager = it }
+            lm.isProviderEnabled(LocationManager.GPS_PROVIDER) ||
+                lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
+        } catch (_: Exception) {
+            true
+        }
+    }
+
     private fun computeSunTimes(nowMs: Long, lat: Double, lon: Double, tz: TimeZone): SunTimes {
         val cal = Calendar.getInstance(tz)
         cal.timeInMillis = nowMs
@@ -571,7 +670,13 @@ class MainActivity : AppCompatActivity() {
         val now = overlay.simTimeMs
         if (!overlay.hasLocation) {
             hudSky.text = "관측 여건 · 위치 확인 중"
-            hudSkyTip.text = "위치 권한을 허용하면 일출·일몰과 관측 팁을 보여드립니다."
+            hudSkyTip.text = if (!hasLocationPermission()) {
+                "위치 권한을 허용하면 일출·일몰과 관측 팁을 보여드립니다."
+            } else {
+                val waited = if (locationRequestedAt > 0L) System.currentTimeMillis() - locationRequestedAt else 0L
+                val state = LocationGuidance.state(false, locationProviderEnabled(), waited)
+                LocationGuidance.tip(state)
+            }
             hudSunTimes.text = "🌅 --:--  🌇 --:--  · 달 위상 확인 중"
             return
         }
@@ -790,20 +895,25 @@ class MainActivity : AppCompatActivity() {
         autoMatchEnabled = prefs.getBoolean("auto_match", true)
         updateAutoMatchUi(null)
         autoMatchBtn.setOnClickListener {
-            autoMatchEnabled = !autoMatchEnabled
-            prefs.edit().putBoolean("auto_match", autoMatchEnabled).apply()
-            if (!autoMatchEnabled) {
-                overlay.autoAzOffset = 0f
-                overlay.autoAltOffset = 0f
-                overlay.setDetectedMarkers(emptyList())
-                clearPendingResidual()
-                autoMatchLocked = false
-                updateAutoMatchUi("센서 방식만 사용합니다.")
-            } else {
-                updateAutoMatchUi("밝은 별을 찾으면 방향 오차를 자동으로 맞춥니다.")
-            }
-            overlay.invalidate()
+            setAutoMatchEnabled(!autoMatchEnabled)
         }
+    }
+
+    private fun setAutoMatchEnabled(enabled: Boolean) {
+        autoMatchEnabled = enabled
+        prefs.edit().putBoolean("auto_match", enabled).apply()
+        if (!enabled) {
+            overlay.autoAzOffset = 0f
+            overlay.autoAltOffset = 0f
+            overlay.setDetectedMarkers(emptyList())
+            clearPendingResidual()
+            autoMatchLocked = false
+            updateAutoMatchUi("센서 방식만 사용합니다.")
+        } else {
+            updateAutoMatchUi("밝은 별을 찾으면 방향 오차를 자동으로 맞춥니다.")
+        }
+        refreshSettingsUi()
+        overlay.invalidate()
     }
 
     private fun updateAutoMatchUi(status: String?) {
@@ -859,7 +969,11 @@ class MainActivity : AppCompatActivity() {
         }
         val hFov = overlay.cameraHFovDeg()
         val vFov = overlay.cameraVFovDeg()
-        val camAlt = overlay.camAltDeg()
+        // 예측과 같은 순간의 카메라 방향을 잡아 둔다. 프레임을 처리하는 동안 폰이
+        // 움직였으면 그 잔차는 지금 방향에 맞지 않으므로 적용하지 않는다(v1.12).
+        val captureAz = overlay.camAzDeg()
+        val captureAlt = overlay.camAltDeg()
+        val camAlt = captureAlt
         autoMatchBusy = true
         autoMatchExecutor.execute {
             var detected: List<StarMatch.DetectedPoint> = emptyList()
@@ -895,54 +1009,63 @@ class MainActivity : AppCompatActivity() {
                 autoMatchBusy = false
                 if (!autoMatchEnabled) return@post
                 overlay.setDetectedMarkers(found)
-                if (res != null) {
-                    val pdx = pendingResidualDx
-                    val pdy = pendingResidualDy
-                    // 중간에 인식 실패가 끼어도 5초 안이면 같은 후보로 인정한다
-                    val pendingFresh = pendingResidualAtMs != 0L &&
-                        System.currentTimeMillis() - pendingResidualAtMs <= 5_000L
-                    val confirmed = autoMatchLocked ||
-                        (pendingFresh && pdx != null && pdy != null &&
-                            kotlin.math.hypot(res.dxDeg - pdx, res.dyDeg - pdy) <= 0.9)
-                    if (!confirmed) {
-                        pendingResidualDx = res.dxDeg
-                        pendingResidualDy = res.dyDeg
+                val driftValid = res == null || AutoMatchPolicy.isFrameStillValid(
+                    captureAz, captureAlt, overlay.camAzDeg(), overlay.camAltDeg()
+                )
+                val pendingAge = if (pendingResidualAtMs != 0L)
+                    System.currentTimeMillis() - pendingResidualAtMs else null
+                val decision = AutoMatchPolicy.decide(
+                    res, autoMatchLocked, pendingResidualDx, pendingResidualDy, pendingAge, driftValid
+                )
+                when (decision) {
+                    AutoMatchPolicy.Decision.APPLY -> {
+                        val r = res!!
+                        clearPendingResidual()
+                        autoMatchLocked = true
+                        val corr = StarMatch.correctionFor(r, camAlt)
+                        // 한 번에 다 움직이지 않고 60%씩, 단계당 최대 1.2도까지만 수렴시킨다
+                        val stepAz = (corr[0].toFloat() * 0.6f).coerceIn(-1.2f, 1.2f)
+                        val stepAlt = (corr[1].toFloat() * 0.6f).coerceIn(-1.2f, 1.2f)
+                        overlay.autoAzOffset = (overlay.autoAzOffset + stepAz).coerceIn(-5f, 5f)
+                        overlay.autoAltOffset = (overlay.autoAltOffset + stepAlt).coerceIn(-4f, 4f)
+                        lastAutoMatchMs = System.currentTimeMillis()
+                        updateAutoMatchUi(
+                            String.format(
+                                Locale.US,
+                                "카메라 별 %d개 매치 · 자동 보정 방위 %+.1f° 고도 %+.1f°",
+                                r.matches, overlay.autoAzOffset, overlay.autoAltOffset
+                            )
+                        )
+                    }
+                    AutoMatchPolicy.Decision.PENDING -> {
+                        val r = res!!
+                        pendingResidualDx = r.dxDeg
+                        pendingResidualDy = r.dyDeg
                         pendingResidualAtMs = System.currentTimeMillis()
                         updateAutoMatchUi(
                             String.format(
                                 Locale.US,
                                 "카메라 별 %d개 후보 · 한 번 더 확인 중입니다.",
-                                res.matches
+                                r.matches
                             )
                         )
-                        overlay.invalidate()
-                        return@post
                     }
-                    clearPendingResidual()
-                    autoMatchLocked = true
-                    val corr = StarMatch.correctionFor(res, camAlt)
-                    // 한 번에 다 움직이지 않고 60%씩, 단계당 최대 1.2도까지만 수렴시킨다
-                    val stepAz = (corr[0].toFloat() * 0.6f).coerceIn(-1.2f, 1.2f)
-                    val stepAlt = (corr[1].toFloat() * 0.6f).coerceIn(-1.2f, 1.2f)
-                    overlay.autoAzOffset = (overlay.autoAzOffset + stepAz).coerceIn(-5f, 5f)
-                    overlay.autoAltOffset = (overlay.autoAltOffset + stepAlt).coerceIn(-4f, 4f)
-                    lastAutoMatchMs = System.currentTimeMillis()
-                    updateAutoMatchUi(
-                        String.format(
-                            Locale.US,
-                            "카메라 별 %d개 매치 · 자동 보정 방위 %+.1f° 고도 %+.1f°",
-                            res.matches, overlay.autoAzOffset, overlay.autoAltOffset
-                        )
-                    )
-                } else {
-                    // 한 번 실패했다고 확인 후보를 버리면 도심에서 연속 2회
-                    // 확인이 거의 성립하지 않는다. 5초가 지난 후보만 버린다.
-                    if (pendingResidualAtMs != 0L &&
-                        System.currentTimeMillis() - pendingResidualAtMs > 5_000L
-                    ) {
-                        clearPendingResidual()
+                    AutoMatchPolicy.Decision.DISCARD -> {
+                        if (res == null) {
+                            // 한 번 실패했다고 확인 후보를 버리면 도심에서 연속 2회
+                            // 확인이 거의 성립하지 않는다. 5초가 지난 후보만 버린다.
+                            if (pendingResidualAtMs != 0L &&
+                                System.currentTimeMillis() - pendingResidualAtMs > AutoMatchPolicy.CONFIRM_WINDOW_MS
+                            ) {
+                                clearPendingResidual()
+                            }
+                            decayToSensor("밝은 별 인식 대기 중입니다. 센서 방식으로 표시 중입니다.")
+                        } else {
+                            // 프레임 처리 중에 폰이 움직임: 이전 후보도 다른 방향 기준이므로 버린다.
+                            clearPendingResidual()
+                            decayToSensor("화면이 움직여 보정을 잠시 멈췄습니다.")
+                        }
                     }
-                    decayToSensor("밝은 별 인식 대기 중입니다. 센서 방식으로 표시 중입니다.")
                 }
                 overlay.invalidate()
             }
@@ -954,21 +1077,54 @@ class MainActivity : AppCompatActivity() {
         val saved = prefs.getBoolean("night_mode", false)
         applyNightMode(saved)
         nightBtn.setOnClickListener {
-            val next = !overlay.nightMode
-            prefs.edit().putBoolean("night_mode", next).apply()
-            applyNightMode(next)
+            applyNightMode(!overlay.nightMode, persist = true)
         }
     }
 
-    private fun applyNightMode(on: Boolean) {
+    private fun applyNightMode(on: Boolean, persist: Boolean = false) {
         overlay.nightMode = on
+        if (persist) prefs.edit().putBoolean("night_mode", on).apply()
         nightTint.visibility = if (on) View.VISIBLE else View.GONE
         nightBtn.isSelected = on
+        applyNightChrome(on)
         try {
             val lp = window.attributes
             lp.screenBrightness = if (on) 0.5f else WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
             window.attributes = lp
         } catch (_: Exception) {
+        }
+        refreshSettingsUi()
+    }
+
+    /** 적색 야간 모드에서는 패널·칩·레일 배경도 붉은 유리 톤으로 바꿔 화면 전체를 한 톤으로 맞춘다. */
+    private fun applyNightChrome(on: Boolean) {
+        val panel = if (on) R.drawable.bg_glass_panel_night else R.drawable.bg_glass_panel
+        val sheet = if (on) R.drawable.bg_detail_sheet_night else R.drawable.bg_detail_sheet
+        val chip = if (on) R.drawable.bg_chip_night else R.drawable.bg_chip
+        val rail = if (on) R.drawable.bg_rail_button_night else R.drawable.bg_rail_button
+        val primary = if (on) R.drawable.bg_rail_button_primary_night else R.drawable.bg_rail_button_primary
+        val permission = if (on) R.drawable.bg_permission_night else R.drawable.bg_permission
+
+        for (id in intArrayOf(R.id.hudCard, R.id.timePanel, R.id.filterPanel, R.id.calibCard)) {
+            findViewById<View>(id)?.setBackgroundResource(panel)
+        }
+        findViewById<View>(R.id.detailCard)?.setBackgroundResource(sheet)
+        findViewById<View>(R.id.permissionOverlay)?.setBackgroundResource(permission)
+        for (id in intArrayOf(
+            R.id.searchBtn, R.id.listBtn, R.id.polarisBtn, R.id.timeBtn, R.id.filterBtn, R.id.nightBtn
+        )) {
+            findViewById<View>(id)?.setBackgroundResource(rail)
+        }
+        findViewById<View>(R.id.captureBtn)?.setBackgroundResource(primary)
+        for (id in intArrayOf(
+            R.id.settingsChip, R.id.detailCloseBtn, R.id.detailGuideBtn, R.id.detailClearBtn,
+            R.id.presetNow, R.id.presetNight, R.id.presetMidnight, R.id.presetDawn,
+            R.id.presetTomorrow, R.id.presetWeek, R.id.pickDateBtn,
+            R.id.fLinesBtn, R.id.fLabelsBtn, R.id.fStarNamesBtn, R.id.fPlanetsBtn, R.id.fMoonBtn,
+            R.id.fSunBtn, R.id.fMessierBtn, R.id.fMessierAllBtn, R.id.fHorizonBtn, R.id.fGuidesBtn,
+            R.id.calibBtn, R.id.resetCalibBtn, R.id.autoMatchBtn, R.id.permissionBtn, R.id.settingsBtn
+        )) {
+            findViewById<View>(id)?.setBackgroundResource(chip)
         }
     }
 
@@ -1016,6 +1172,7 @@ class MainActivity : AppCompatActivity() {
         val view = layoutInflater.inflate(R.layout.dialog_search, null)
         val input = view.findViewById<EditText>(R.id.searchInput)
         val list = view.findViewById<ListView>(R.id.searchList)
+        val emptyView = view.findViewById<TextView>(R.id.searchEmpty)
         var results: List<SearchResult> = emptyList()
         val adapter = ArrayAdapter<String>(this, R.layout.item_search_result, R.id.searchItemText, ArrayList())
         list.adapter = adapter
@@ -1025,6 +1182,9 @@ class MainActivity : AppCompatActivity() {
             adapter.clear()
             adapter.addAll(results.map { it.label })
             adapter.notifyDataSetChanged()
+            val empty = results.isEmpty()
+            list.visibility = if (empty) View.GONE else View.VISIBLE
+            emptyView.visibility = if (empty) View.VISIBLE else View.GONE
         }
         refresh("")
 
@@ -1058,30 +1218,51 @@ class MainActivity : AppCompatActivity() {
             onObjectSelected(r.obj, autoTarget = true)
         }
         dialog.show()
-        try {
-            dialog.window?.setBackgroundDrawableResource(R.drawable.bg_glass_panel)
-            if (overlay.nightMode) input.setHintTextColor(Color.rgb(190, 90, 80))
-        } catch (_: Exception) {
+        if (overlay.nightMode) {
+            try {
+                input.setBackgroundResource(R.drawable.bg_search_input_night)
+            } catch (_: Exception) {
+            }
         }
-        tintDialogIfNight(dialog)
+        styleDialog(dialog)
     }
 
-    /** 적색 야간 모드일 때 다이얼로그(별도 윈도우)의 글자와 배경도 붉게 물들여 눈부심을 줄인다. */
-    private fun tintDialogIfNight(dialog: AlertDialog) {
-        if (!overlay.nightMode) return
+    /**
+     * 다이얼로그(별도 윈도우라 nightTint가 닿지 않는다)의 배경과 글자를
+     * 적색 야간 모드에 맞춘다.
+     */
+    private fun styleDialog(dialog: AlertDialog) {
+        val night = overlay.nightMode
+        try {
+            dialog.window?.setBackgroundDrawableResource(
+                if (night) R.drawable.bg_glass_panel_night else R.drawable.bg_glass_panel
+            )
+        } catch (_: Exception) {
+        }
+        if (!night) return
         try {
             val decor = dialog.window?.decorView ?: return
-            decor.setBackgroundColor(Color.rgb(26, 5, 5))
-            decor.post { tintTextViewsRed(decor) }
+            decor.post { tintDialogRed(decor) }
         } catch (_: Exception) {
         }
     }
 
-    private fun tintTextViewsRed(view: View) {
-        if (view is TextView) {
-            view.setTextColor(Color.rgb(255, 160, 150))
-        } else if (view is android.view.ViewGroup) {
-            for (i in 0 until view.childCount) tintTextViewsRed(view.getChildAt(i))
+    private fun tintDialogRed(view: View) {
+        when (view) {
+            is EditText -> {
+                view.setTextColor(Color.rgb(255, 190, 170))
+                view.setHintTextColor(Color.rgb(210, 120, 108))
+            }
+            is TextView -> view.setTextColor(Color.rgb(255, 170, 150))
+            is ListView -> {
+                try {
+                    view.divider = ColorDrawable(Color.rgb(110, 40, 34))
+                } catch (_: Exception) {
+                }
+            }
+        }
+        if (view is android.view.ViewGroup) {
+            for (i in 0 until view.childCount) tintDialogRed(view.getChildAt(i))
         }
     }
 
@@ -1118,6 +1299,10 @@ class MainActivity : AppCompatActivity() {
 
     // ---------------- 별자리 목록 ----------------
     private fun showConstellationList() {
+        if (CelestialData.constellations.isEmpty()) {
+            Toast.makeText(this, "별자리 카탈로그를 불러오는 중입니다. 잠시 후 다시 시도해 주세요.", Toast.LENGTH_SHORT).show()
+            return
+        }
         val now = overlay.simTimeMs
         val items = CelestialData.constellations.map { c ->
             val aa = if (overlay.hasLocation) {
@@ -1140,7 +1325,7 @@ class MainActivity : AppCompatActivity() {
             .setNegativeButton("닫기", null)
             .create()
         dialog.show()
-        tintDialogIfNight(dialog)
+        styleDialog(dialog)
     }
 
     // ---------------- 상세 바텀시트 ----------------
@@ -1211,9 +1396,15 @@ class MainActivity : AppCompatActivity() {
 
             val tz = TimeZone.getDefault()
             val stamp = SkyObservation.formatDateTime(overlay.simTimeMs, tz)
-            val overlayText = "✦ 별자리 카메라 · $stamp" + if (timeOverrideMs != null) " (타임머신)" else ""
+            val hud = lastHud
+            val overlayText = CaptureWatermark.build(
+                stampText = stamp,
+                compassName = hud?.let { Astronomy.compassName(it.azimuthDeg.toDouble()) },
+                altitudeDeg = hud?.altitudeDeg?.toDouble(),
+                timeMachine = timeOverrideMs != null
+            )
             val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.argb(220, 255, 232, 170)
+                color = if (overlay.nightMode) Color.argb(235, 255, 170, 150) else Color.argb(220, 255, 232, 170)
                 textSize = out.width * 0.030f
                 typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.BOLD)
                 setShadowLayer(out.width * 0.006f, 0f, 0f, Color.BLACK)
@@ -1268,12 +1459,199 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showFlash() {
-        shutterFlash.alpha = 0.65f
+        // 적색 야간 모드에서는 흰 플래시가 눈을 찌르므로 어두운 붉은빛으로 약하게 친다.
+        if (overlay.nightMode) {
+            shutterFlash.setBackgroundColor(Color.argb(255, 96, 14, 10))
+            shutterFlash.alpha = 0.35f
+        } else {
+            shutterFlash.setBackgroundColor(Color.WHITE)
+            shutterFlash.alpha = 0.65f
+        }
         shutterFlash.visibility = View.VISIBLE
         shutterFlash.animate()
             .alpha(0f)
             .setDuration(280L)
             .withEndAction { shutterFlash.visibility = View.GONE }
             .start()
+    }
+
+    // ---------------- HUD 접기 ----------------
+    private fun toggleHudCollapsed() {
+        hudCollapsed = !hudCollapsed
+        prefs.edit().putBoolean("hud_collapsed", hudCollapsed).apply()
+        applyHudCollapsed()
+    }
+
+    private fun applyHudCollapsed() {
+        hudDetails.visibility = if (hudCollapsed) View.GONE else View.VISIBLE
+        hudToggle.text = if (hudCollapsed) "▸" else "▾"
+    }
+
+    // ---------------- 설정 화면 ----------------
+    private fun showSettingsDialog() {
+        val view = layoutInflater.inflate(R.layout.dialog_settings, null)
+        val dialog = AlertDialog.Builder(this)
+            .setView(view)
+            .setNegativeButton("닫기", null)
+            .create()
+        settingsDialog = dialog
+        settingsView = view
+        dialog.setOnDismissListener {
+            settingsDialog = null
+            settingsView = null
+        }
+
+        view.findViewById<Button>(R.id.settingsNightBtn)?.setOnClickListener {
+            applyNightMode(!overlay.nightMode, persist = true)
+            styleDialog(dialog)
+            refreshSettingsUi()
+        }
+        view.findViewById<Button>(R.id.settingsAutoMatchBtn)?.setOnClickListener {
+            setAutoMatchEnabled(!autoMatchEnabled)
+        }
+        view.findViewById<Button>(R.id.settingsCalibBtn)?.setOnClickListener {
+            dialog.dismiss()
+            openCalibrationPanel()
+        }
+        view.findViewById<Button>(R.id.settingsExposureReset)?.setOnClickListener {
+            applyExposureEv(0.0)
+        }
+        view.findViewById<Button>(R.id.settingsReloadCatalog)?.setOnClickListener {
+            val ok = CelestialData.reload(this)
+            Toast.makeText(
+                this,
+                if (ok) "카탈로그를 다시 불러왔습니다."
+                else "카탈로그를 불러오지 못했습니다: ${CelestialData.loadError ?: "알 수 없는 오류"}",
+                Toast.LENGTH_SHORT
+            ).show()
+            overlay.invalidate()
+            refreshSettingsUi()
+        }
+        view.findViewById<SeekBar>(R.id.settingsExposureSeek)?.setOnSeekBarChangeListener(
+            object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                    if (!fromUser || suppressExposureSeek || !exposureSupported) return
+                    val index = ExposureComp.indexForProgress(progress, exposureMin, exposureMax)
+                    applyExposureEv(ExposureComp.evForIndex(index, exposureStep))
+                }
+                override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+                override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+            }
+        )
+
+        dialog.show()
+        refreshSettingsUi()
+        styleDialog(dialog)
+    }
+
+    private fun openCalibrationPanel() {
+        closePanels()
+        calibCard.visibility = View.VISIBLE
+        calibBtn.isSelected = true
+        overlay.invalidate()
+    }
+
+    private fun refreshSettingsUi() {
+        val d = settingsView ?: return
+        val night = overlay.nightMode
+        val accent = if (night) Color.rgb(255, 160, 140) else Color.rgb(255, 232, 170)
+        val accentList = ColorStateList.valueOf(accent)
+
+        d.findViewById<Button>(R.id.settingsNightBtn)?.let {
+            it.text = if (night) "✓ 적색 야간 모드 켜짐" else "적색 야간 모드 꺼짐"
+            it.isSelected = night
+        }
+        d.findViewById<Button>(R.id.settingsAutoMatchBtn)?.let {
+            it.text = if (autoMatchEnabled) "✓ 별 인식 보정 켜짐" else "별 인식 보정 꺼짐"
+            it.isSelected = autoMatchEnabled
+        }
+        val seek = d.findViewById<SeekBar>(R.id.settingsExposureSeek)
+        val reset = d.findViewById<Button>(R.id.settingsExposureReset)
+        val label = d.findViewById<TextView>(R.id.settingsExposureLabel)
+        val hint = d.findViewById<TextView>(R.id.settingsExposureHint)
+        if (exposureSupported) {
+            val ev = ExposureComp.clampEv(
+                prefs.getFloat("exposure_ev", 0f).toDouble(), exposureStep, exposureMin, exposureMax
+            )
+            val index = ExposureComp.indexForEv(ev, exposureStep, exposureMin, exposureMax)
+            suppressExposureSeek = true
+            seek?.max = (exposureMax - exposureMin).coerceAtLeast(0)
+            seek?.progress = ExposureComp.progressForIndex(index, exposureMin, exposureMax)
+            seek?.progressTintList = accentList
+            seek?.thumbTintList = accentList
+            suppressExposureSeek = false
+            seek?.isEnabled = true
+            reset?.isEnabled = true
+            val lo = ExposureComp.evForIndex(exposureMin, exposureStep)
+            val hi = ExposureComp.evForIndex(exposureMax, exposureStep)
+            label?.text = "노출 보정 ${ExposureComp.formatEv(ev)}  (${ExposureComp.formatEv(lo)} ~ ${ExposureComp.formatEv(hi)})"
+            hint?.text = "밤하늘 별이 카메라에 안 보이면 +EV로, 하얗게 날아가면 -EV로 조절하세요. 값은 저장됩니다."
+        } else {
+            seek?.isEnabled = false
+            reset?.isEnabled = false
+            label?.text = "노출 보정 미지원 기기"
+            hint?.text = "이 기기(또는 카메라)는 노출 보정을 지원하지 않아 기본 노출로 촬영합니다."
+        }
+        d.findViewById<TextView>(R.id.settingsCompassLabel)?.text =
+            CompassGuidance.label(lastCompassAccuracy)
+        d.findViewById<TextView>(R.id.settingsCatalogInfo)?.text = if (CelestialData.isLoaded()) {
+            "별 ${CelestialData.stars.size}개 · 별자리 ${CelestialData.constellations.size}개 · 메시에 ${CelestialData.messier.size}개\n" +
+                "검색·상세 정보가 모두 기기 안에서 동작합니다."
+        } else {
+            "카탈로그를 불러오지 못했습니다" + (CelestialData.loadError?.let { " · $it" } ?: " · 불러오는 중")
+        }
+    }
+
+    // ---------------- 야간 촬영: 노출 보정 ----------------
+    private fun applySavedExposure(cam: Camera) {
+        readExposureState(cam)
+        if (!exposureSupported) {
+            refreshSettingsUi()
+            return
+        }
+        val ev = prefs.getFloat("exposure_ev", 0f).toDouble()
+        applyExposureEv(ev, cam)
+    }
+
+    private fun readExposureState(cam: Camera) {
+        try {
+            val state = cam.cameraInfo.exposureState
+            exposureSupported = state.isExposureCompensationSupported
+            if (exposureSupported) {
+                val range = state.exposureCompensationRange
+                exposureMin = range.lower
+                exposureMax = range.upper
+                exposureStep = state.exposureCompensationStep.toDouble()
+            }
+        } catch (_: Exception) {
+            exposureSupported = false
+        }
+        if (!ExposureComp.isSupported(exposureMin, exposureMax, exposureStep)) {
+            exposureSupported = false
+            exposureMin = 0
+            exposureMax = 0
+            exposureStep = 0.0
+        }
+    }
+
+    private fun applyExposureEv(ev: Double, cam: Camera? = camera) {
+        val clamped = if (exposureSupported) {
+            ExposureComp.clampEv(ev, exposureStep, exposureMin, exposureMax)
+        } else 0.0
+        prefs.edit().putFloat("exposure_ev", clamped.toFloat()).apply()
+        refreshSettingsUi()
+        val c = cam ?: return
+        if (!exposureSupported) return
+        val index = ExposureComp.indexForEv(clamped, exposureStep, exposureMin, exposureMax)
+        try {
+            val future = c.cameraControl.setExposureCompensationIndex(index)
+            future.addListener({
+                try {
+                    future.get()
+                } catch (_: Exception) {
+                }
+            }, ContextCompat.getMainExecutor(this))
+        } catch (_: Exception) {
+        }
     }
 }

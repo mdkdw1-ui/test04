@@ -129,6 +129,11 @@ object CelestialData {
     private const val DIR = "catalog"
 
     @Volatile private var loaded = false
+
+    /** 마지막 로드 실패 사유. 성공하면 null. 오버레이·설정 화면의 오류 안내에 쓴다. */
+    @Volatile var loadError: String? = null
+        private set
+
     var stars: List<CatalogStar> = emptyList()
         private set
     var constellations: List<CatalogConstellation> = emptyList()
@@ -144,25 +149,41 @@ object CelestialData {
         if (loaded) return true
         synchronized(this) {
             if (loaded) return true
-            val assets = context.applicationContext.assets
-            val starLines = assets.open("$DIR/stars.tsv").bufferedReader().use { it.readLines() }
-            val conLines = assets.open("$DIR/constellations.tsv").bufferedReader().use { it.readLines() }
-            val messierLines = assets.open("$DIR/messier.tsv").bufferedReader().use { it.readLines() }
-            stars = CatalogParser.parseStars(starLines)
-            constellations = CatalogParser.parseConstellations(conLines)
-            messier = CatalogParser.parseMessier(messierLines)
-            starByHip = stars.associateBy { it.hip }
-            val names = HashMap<String, CatalogStar>()
-            for (s in stars) {
-                if (s.koName.isNotBlank()) names[s.koName.lowercase()] = s
-                if (s.enName.isNotBlank()) names[s.enName.lowercase()] = s
+            return try {
+                val assets = context.applicationContext.assets
+                val starLines = assets.open("$DIR/stars.tsv").bufferedReader().use { it.readLines() }
+                val conLines = assets.open("$DIR/constellations.tsv").bufferedReader().use { it.readLines() }
+                val messierLines = assets.open("$DIR/messier.tsv").bufferedReader().use { it.readLines() }
+                stars = CatalogParser.parseStars(starLines)
+                constellations = CatalogParser.parseConstellations(conLines)
+                messier = CatalogParser.parseMessier(messierLines)
+                starByHip = stars.associateBy { it.hip }
+                val names = HashMap<String, CatalogStar>()
+                for (s in stars) {
+                    if (s.koName.isNotBlank()) names[s.koName.lowercase()] = s
+                    if (s.enName.isNotBlank()) names[s.enName.lowercase()] = s
+                }
+                starByHip[POLARIS_HIP]?.let { names["북극성"] = it }
+                starByName = names
+                constellationById = constellations.associateBy { it.id }
+                loaded = stars.isNotEmpty() && constellations.isNotEmpty()
+                loadError = if (loaded) null else "내장 카탈로그가 비어 있습니다"
+                loaded
+            } catch (e: Exception) {
+                loaded = false
+                loadError = e.message?.takeIf { it.isNotBlank() } ?: (e.javaClass.simpleName ?: "알 수 없는 오류")
+                false
             }
-            starByHip[POLARIS_HIP]?.let { names["북극성"] = it }
-            starByName = names
-            constellationById = constellations.associateBy { it.id }
-            loaded = stars.isNotEmpty() && constellations.isNotEmpty()
-            return loaded
         }
+    }
+
+    /** 실패한 카탈로그 로드를 다시 시도한다(설정 화면의 '카탈로그 다시 불러오기'). */
+    fun reload(context: Context): Boolean {
+        synchronized(this) {
+            loaded = false
+            loadError = null
+        }
+        return load(context)
     }
 
     fun isLoaded(): Boolean = loaded

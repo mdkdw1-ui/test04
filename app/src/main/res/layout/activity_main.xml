@@ -16,7 +16,7 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
 
-    <!-- 상단 관측 HUD -->
+    <!-- 상단 관측 HUD (헤더를 누르면 상세 줄을 접고 펼친다) -->
     <LinearLayout
         android:id="@+id/hudCard"
         android:layout_width="match_parent"
@@ -28,10 +28,11 @@
         android:orientation="vertical"
         android:paddingStart="14dp"
         android:paddingTop="10dp"
-        android:paddingEnd="14dp"
+        android:paddingEnd="10dp"
         android:paddingBottom="10dp">
 
         <LinearLayout
+            android:id="@+id/hudHeader"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:gravity="center_vertical"
@@ -69,6 +70,30 @@
                 android:textColor="#BFD9FF"
                 android:textSize="15sp"
                 android:textStyle="bold" />
+
+            <ImageButton
+                android:id="@+id/settingsChip"
+                android:layout_width="30dp"
+                android:layout_height="30dp"
+                android:layout_marginStart="6dp"
+                android:background="@drawable/bg_chip"
+                android:contentDescription="설정"
+                android:padding="6dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_settings"
+                app:tint="#FFFFFF" />
+
+            <TextView
+                android:id="@+id/hudToggle"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:paddingStart="6dp"
+                android:paddingTop="2dp"
+                android:paddingEnd="4dp"
+                android:paddingBottom="2dp"
+                android:text="▾"
+                android:textColor="#BFD9FF"
+                android:textSize="15sp" />
         </LinearLayout>
 
         <TextView
@@ -76,50 +101,69 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
+            android:layout_marginEnd="4dp"
             android:text="방향을 확인하는 중입니다"
             android:textColor="#FFE8AA"
             android:textSize="16.5sp"
             android:textStyle="bold" />
 
-        <TextView
-            android:id="@+id/hudInfo"
+        <LinearLayout
+            android:id="@+id/hudDetails"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="2dp"
-            android:lineSpacingMultiplier="1.12"
-            android:text="카메라와 센서를 준비하는 중"
-            android:textColor="#E8F1FF"
-            android:textSize="12.5sp" />
+            android:orientation="vertical"
+            android:paddingEnd="4dp">
 
-        <TextView
-            android:id="@+id/hudSky"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="5dp"
-            android:text="관측 여건 확인 중"
-            android:textColor="#D6E6FF"
-            android:textSize="12.5sp"
-            android:textStyle="bold" />
+            <TextView
+                android:id="@+id/hudInfo"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:lineSpacingMultiplier="1.12"
+                android:text="카메라와 센서를 준비하는 중"
+                android:textColor="#E8F1FF"
+                android:textSize="12.5sp" />
 
-        <TextView
-            android:id="@+id/hudSkyTip"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="1dp"
-            android:lineSpacingMultiplier="1.1"
-            android:text=""
-            android:textColor="#9FB6DD"
-            android:textSize="11.5sp" />
+            <TextView
+                android:id="@+id/hudSky"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="5dp"
+                android:text="관측 여건 확인 중"
+                android:textColor="#D6E6FF"
+                android:textSize="12.5sp"
+                android:textStyle="bold" />
 
-        <TextView
-            android:id="@+id/hudSunTimes"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:lineSpacingMultiplier="1.12"
-            android:text="일출·일몰 · 달 위상 확인 중"
-            android:textColor="#DDE9FF"
-            android:textSize="11.5sp" />
+            <TextView
+                android:id="@+id/hudSkyTip"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="1dp"
+                android:lineSpacingMultiplier="1.1"
+                android:text=""
+                android:textColor="#9FB6DD"
+                android:textSize="11.5sp" />
+
+            <TextView
+                android:id="@+id/hudSensorTip"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:text=""
+                android:textColor="#FFB59A"
+                android:textSize="11.5sp"
+                android:visibility="gone" />
+
+            <TextView
+                android:id="@+id/hudSunTimes"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:lineSpacingMultiplier="1.12"
+                android:text="일출·일몰 · 달 위상 확인 중"
+                android:textColor="#DDE9FF"
+                android:textSize="11.5sp" />
+        </LinearLayout>
     </LinearLayout>
 
     <!-- 우측 도구 레일 -->

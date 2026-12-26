@@ -3,6 +3,7 @@ package com.dsa.test04
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.ContentValues
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
@@ -35,6 +36,7 @@ import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.widget.ArrayAdapter
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.LinearLayout
@@ -52,6 +54,7 @@ import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import java.io.File
@@ -136,6 +139,8 @@ class MainActivity : AppCompatActivity() {
     private var suppressExposureSeek = false
     private var settingsDialog: AlertDialog? = null
     private var settingsView: View? = null
+    // v1.13: 별자리 목록 대화상자(항목을 누르면 닫습니다).
+    private var dialogList: AlertDialog? = null
 
     private var sensorHelper: SensorHelper? = null
     private var locationManager: LocationManager? = null
@@ -1303,27 +1308,50 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, "별자리 카탈로그를 불러오는 중입니다. 잠시 후 다시 시도해 주세요.", Toast.LENGTH_SHORT).show()
             return
         }
-        val now = overlay.simTimeMs
-        val items = CelestialData.constellations.map { c ->
-            val aa = if (overlay.hasLocation) {
-                Astronomy.altAzOf(c.centerRaDeg, c.centerDecDeg, lastLat, lastLon, now)
-            } else null
-            Triple(c, aa?.altitudeDeg ?: -99.0, aa?.azimuthDeg ?: 0.0)
-        }.sortedByDescending { it.second }
-        val labels = items.map { (c, alt, az) ->
-            val state = if (!overlay.hasLocation) "위치 확인 중"
-            else if (alt > 0) String.format(Locale.US, "고도 %.0f° · %s쪽", alt, Astronomy.compassName(az))
-            else "지금은 지평선 아래"
-            "${c.koreanName}  —  $state"
-        }.toTypedArray()
+        // v1.13: 고도 순 정렬 + '지금 보이는 별자리만' 필터 + 요약 한 줄
+        val hasLocation = overlay.hasLocation
+        val all = ConstellationListPolicy.buildItems(
+            CelestialData.constellations, overlay.simTimeMs, lastLat, lastLon, hasLocation
+        )
+        val view = layoutInflater.inflate(R.layout.dialog_constellation_list, null)
+        val summaryView = view.findViewById<TextView>(R.id.listSummary)
+        val onlyVisible = view.findViewById<CheckBox>(R.id.listVisibleOnly)
+        val listView = view.findViewById<ListView>(R.id.listList)
+        val emptyView = view.findViewById<TextView>(R.id.listEmpty)
+        val adapter = ArrayAdapter<String>(this, R.layout.item_search_result, R.id.searchItemText, ArrayList())
+        listView.adapter = adapter
+        var shown: List<ConstellationListPolicy.Item> = all
+        fun render() {
+            shown = ConstellationListPolicy.filter(all, onlyVisible.isChecked, hasLocation)
+            adapter.clear()
+            adapter.addAll(shown.map { ConstellationListPolicy.label(it, hasLocation) })
+            adapter.notifyDataSetChanged()
+            val empty = shown.isEmpty()
+            listView.visibility = if (empty) View.GONE else View.VISIBLE
+            emptyView.visibility = if (empty) View.VISIBLE else View.GONE
+            emptyView.text = ConstellationListPolicy.EMPTY_VISIBLE
+            summaryView.text = ConstellationListPolicy.summary(
+                ConstellationListPolicy.visibleCount(all), all.size, hasLocation
+            )
+        }
+        onlyVisible.setText(ConstellationListPolicy.ONLY_VISIBLE)
+        onlyVisible.isEnabled = ConstellationListPolicy.visibleFilterEnabled(hasLocation)
+        onlyVisible.isChecked = false
+        onlyVisible.setOnCheckedChangeListener { _, _ -> render() }
+        listView.setOnItemClickListener { _, _, position, _ ->
+            val item = shown.getOrNull(position) ?: return@setOnItemClickListener
+            val c = item.constellation
+            dialogList?.dismiss()
+            onObjectSelected(SkyObject(SkyKind.CONSTELLATION, c.id, c.koreanName, c.latinName), autoTarget = true)
+        }
+        render()
         val dialog = AlertDialog.Builder(this)
-            .setTitle("✦ 별자리 목록 (지금 잘 보이는 순)")
-            .setItems(labels) { _, which ->
-                val c = items[which].first
-                onObjectSelected(SkyObject(SkyKind.CONSTELLATION, c.id, c.koreanName, c.latinName), autoTarget = true)
-            }
+            .setTitle(ConstellationListPolicy.TITLE)
+            .setView(view)
             .setNegativeButton("닫기", null)
             .create()
+        dialogList = dialog
+        dialog.setOnDismissListener { dialogList = null }
         dialog.show()
         styleDialog(dialog)
     }
@@ -1412,20 +1440,55 @@ class MainActivity : AppCompatActivity() {
             canvas.drawText(overlayText, out.width * 0.04f, out.height - out.height * 0.035f, paint)
 
             val fileName = "ConstellationCam_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date()) + ".png"
-            val savedDesc = saveBitmap(out, fileName)
+            val saved = saveBitmap(out, fileName)
             playShutter()
             showFlash()
-            Toast.makeText(this, "AR 화면 저장됨 · $savedDesc", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "AR 화면 저장됨 · ${saved.displayPath}", Toast.LENGTH_LONG).show()
+            showCaptureSavedDialog(saved, overlayText)
         } catch (e: Exception) {
             Toast.makeText(this, "저장에 실패했습니다: ${e.message}", Toast.LENGTH_SHORT).show()
         }
     }
 
-    private fun saveBitmap(bitmap: Bitmap, fileName: String): String {
+    /** v1.13: 저장 결과 대화상자 — 공유(시스템 공유 시트) 또는 닫기. */
+    private fun showCaptureSavedDialog(saved: CaptureShare.Saved, watermark: String) {
+        val builder = AlertDialog.Builder(this)
+            .setTitle(CaptureShare.DIALOG_TITLE)
+            .setMessage(CaptureShare.savedMessage(saved))
+            .setNegativeButton("닫기", null)
+        if (saved.canShare()) {
+            builder.setPositiveButton("공유") { _, _ -> shareCapture(saved, watermark) }
+        }
+        val dialog = builder.create()
+        dialog.show()
+        styleDialog(dialog)
+    }
+
+    /** 저장한 사진을 다른 앱으로 보냅니다(방향·고도 워터마크를 설명에 포함). */
+    private fun shareCapture(saved: CaptureShare.Saved, watermark: String) {
+        val uri = saved.uriString
+            ?.let { runCatching { Uri.parse(it) }.getOrNull() }
+            ?: return
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = CaptureShare.SHARE_MIME
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, CaptureShare.SHARE_SUBJECT)
+            putExtra(Intent.EXTRA_TEXT, CaptureShare.shareText(watermark))
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            clipData = ClipData.newUri(contentResolver, "capture", uri)
+        }
+        runCatching {
+            startActivity(Intent.createChooser(send, CaptureShare.SHARE_CHOOSER_TITLE))
+        }.onFailure {
+            Toast.makeText(this, "공유할 수 있는 앱을 찾지 못했습니다.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun saveBitmap(bitmap: Bitmap, fileName: String): CaptureShare.Saved {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val values = ContentValues().apply {
                 put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
-                put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+                put(MediaStore.Images.Media.MIME_TYPE, CaptureShare.SHARE_MIME)
                 put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/ConstellationCamera")
                 put(MediaStore.Images.Media.IS_PENDING, 1)
             }
@@ -1438,7 +1501,11 @@ class MainActivity : AppCompatActivity() {
             values.clear()
             values.put(MediaStore.Images.Media.IS_PENDING, 0)
             resolver.update(uri, values, null, null)
-            return "Pictures/ConstellationCamera/$fileName"
+            return CaptureShare.Saved(
+                displayPath = "Pictures/ConstellationCamera/$fileName",
+                uriString = uri.toString(),
+                fileName = fileName
+            )
         } else {
             val baseDir = getExternalFilesDir(Environment.DIRECTORY_PICTURES) ?: filesDir
             val dir = File(baseDir, "ConstellationCamera").apply { mkdirs() }
@@ -1446,7 +1513,15 @@ class MainActivity : AppCompatActivity() {
             FileOutputStream(file).use { stream ->
                 bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream)
             }
-            return file.absolutePath
+            // Android 9 이하에서도 공유하려면 FileProvider content 주소가 필요합니다.
+            val shareUri = runCatching {
+                FileProvider.getUriForFile(this, "$packageName.fileprovider", file).toString()
+            }.getOrNull()
+            return CaptureShare.Saved(
+                displayPath = file.absolutePath,
+                uriString = shareUri,
+                fileName = fileName
+            )
         }
     }
 

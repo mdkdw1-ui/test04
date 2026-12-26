@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- v1.13: 촬영한 AR 사진을 공유할 때 FileProvider 가 제공하는 경로 -->
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <external-files-path name="capture_pictures" path="Pictures/" />
+    <cache-path name="capture_cache" path="." />
+</paths>

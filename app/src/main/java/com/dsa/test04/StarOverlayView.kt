@@ -435,15 +435,16 @@ class StarOverlayView @JvmOverloads constructor(
                 val cp = projectAltAz(cAz, cAlt)
                 if (cp != null) {
                     anyVisible = true
+                    // v1.14: 별자리 이름 라벨을 꺼 두어도 중심 부근을 탭하면 상세 정보를 열 수 있게 한다.
+                    hits.add(Hit(
+                        SkyObject(SkyKind.CONSTELLATION, c.id, c.koreanName, c.latinName),
+                        cp.x, cp.y, 62f * density, 1
+                    ))
                     if (showConstellationLabels) {
                         addPillLabel(
                             c.koreanName, cp.x, cp.y, lineColor, isSel, density,
                             LabelPriority.forConstellation(), CONSTELLATION_LABEL_ORDER
                         )
-                        hits.add(Hit(
-                            SkyObject(SkyKind.CONSTELLATION, c.id, c.koreanName, c.latinName),
-                            cp.x, cp.y, 62f * density, 1
-                        ))
                     }
                 }
             }

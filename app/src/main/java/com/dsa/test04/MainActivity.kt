@@ -70,6 +70,11 @@ import java.util.concurrent.Executors
 
 class MainActivity : AppCompatActivity() {
 
+    companion object {
+        /** v1.14: 야간 모드에서 대화상자 안 칩 버튼의 배경을 붉게 바꿀 때 쓰는 태그. */
+        const val DIALOG_CHIP_TAG = "dialog_chip"
+    }
+
     private lateinit var previewView: PreviewView
     private lateinit var overlay: StarOverlayView
     private lateinit var nightTint: View
@@ -1122,7 +1127,7 @@ class MainActivity : AppCompatActivity() {
         }
         findViewById<View>(R.id.captureBtn)?.setBackgroundResource(primary)
         for (id in intArrayOf(
-            R.id.settingsChip, R.id.detailCloseBtn, R.id.detailGuideBtn, R.id.detailClearBtn,
+            R.id.timeBadge, R.id.settingsChip, R.id.detailCloseBtn, R.id.detailGuideBtn, R.id.detailClearBtn,
             R.id.presetNow, R.id.presetNight, R.id.presetMidnight, R.id.presetDawn,
             R.id.presetTomorrow, R.id.presetWeek, R.id.pickDateBtn,
             R.id.fLinesBtn, R.id.fLabelsBtn, R.id.fStarNamesBtn, R.id.fPlanetsBtn, R.id.fMoonBtn,
@@ -1253,7 +1258,15 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun tintDialogRed(view: View) {
+        // v1.14: 대화상자는 nightTint가 닿지 않으므로 칩 배경·체크박스 표시까지 적색으로 바꾼다.
+        if (view is Button && view.tag == DIALOG_CHIP_TAG) {
+            view.setBackgroundResource(R.drawable.bg_chip_night)
+        }
         when (view) {
+            is CheckBox -> {
+                view.setTextColor(Color.rgb(255, 190, 170))
+                view.buttonTintList = ColorStateList.valueOf(Color.rgb(255, 150, 130))
+            }
             is EditText -> {
                 view.setTextColor(Color.rgb(255, 190, 170))
                 view.setHintTextColor(Color.rgb(210, 120, 108))
@@ -1495,9 +1508,17 @@ class MainActivity : AppCompatActivity() {
             val resolver = contentResolver
             val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
                 ?: throw IllegalStateException("MediaStore 저장 위치를 만들 수 없습니다")
-            resolver.openOutputStream(uri)?.use { stream ->
-                bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream)
-            } ?: throw IllegalStateException("출력 스트림을 열 수 없습니다")
+            try {
+                resolver.openOutputStream(uri)?.use { stream ->
+                    if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream)) {
+                        throw IllegalStateException("사진을 PNG로 저장하지 못했습니다")
+                    }
+                } ?: throw IllegalStateException("출력 스트림을 열 수 없습니다")
+            } catch (e: Exception) {
+                // v1.14: 저장이 중간에 실패하면 반쯤 쓰인 항목이 갤러리에 남지 않게 지운다.
+                runCatching { resolver.delete(uri, null, null) }
+                throw e
+            }
             values.clear()
             values.put(MediaStore.Images.Media.IS_PENDING, 0)
             resolver.update(uri, values, null, null)
@@ -1510,8 +1531,15 @@ class MainActivity : AppCompatActivity() {
             val baseDir = getExternalFilesDir(Environment.DIRECTORY_PICTURES) ?: filesDir
             val dir = File(baseDir, "ConstellationCamera").apply { mkdirs() }
             val file = File(dir, fileName)
-            FileOutputStream(file).use { stream ->
-                bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream)
+            try {
+                FileOutputStream(file).use { stream ->
+                    if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream)) {
+                        throw IllegalStateException("사진을 PNG로 저장하지 못했습니다")
+                    }
+                }
+            } catch (e: Exception) {
+                runCatching { file.delete() }
+                throw e
             }
             // Android 9 이하에서도 공유하려면 FileProvider content 주소가 필요합니다.
             val shareUri = runCatching {
@@ -1619,6 +1647,14 @@ class MainActivity : AppCompatActivity() {
         styleDialog(dialog)
     }
 
+    /** 설치된 APK의 versionName(설정 화면 버전 표기용). */
+    @Suppress("DEPRECATION")
+    private fun packageVersionName(): String? = try {
+        packageManager.getPackageInfo(packageName, 0).versionName
+    } catch (_: Exception) {
+        null
+    }
+
     private fun openCalibrationPanel() {
         closePanels()
         calibCard.visibility = View.VISIBLE
@@ -1629,6 +1665,9 @@ class MainActivity : AppCompatActivity() {
     private fun refreshSettingsUi() {
         val d = settingsView ?: return
         val night = overlay.nightMode
+        // v1.14: 레이아웃에 적어 둔 버전(v1.12)이 낡지 않게 설치된 APK의 versionName을 읽어 표시한다.
+        d.findViewById<TextView>(R.id.settingsVersion)?.text =
+            AppInfo.versionLabel(packageVersionName())
         val accent = if (night) Color.rgb(255, 160, 140) else Color.rgb(255, 232, 170)
         val accentList = ColorStateList.valueOf(accent)
 

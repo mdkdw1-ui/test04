@@ -143,14 +143,6 @@ class V113CaptureShareAndListTest {
     // ------------------------------------------------------------ 버전·배선
 
     @Test
-    fun versionIs113() {
-        val gradle = source("build.gradle.kts")
-        assertTrue("app/build.gradle.kts 를 찾지 못했습니다", gradle.isNotEmpty())
-        assertTrue(gradle.contains("versionCode = 113"))
-        assertTrue(gradle.contains("versionName = \"1.13\""))
-    }
-
-    @Test
     fun mainActivityWiresListDialogAndShare() {
         val activity = source("src/main/java/com/dsa/test04/MainActivity.kt")
         for (token in listOf(

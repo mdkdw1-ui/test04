@@ -32,12 +32,25 @@ data class ObjectDetail(
 )
 
 object DetailBuilder {
-    fun build(obj: SkyObject, timeMs: Long, latDeg: Double, lonDeg: Double, hasLocation: Boolean): ObjectDetail {
+    fun build(
+        obj: SkyObject,
+        timeMs: Long,
+        latDeg: Double,
+        lonDeg: Double,
+        hasLocation: Boolean,
+        tz: java.util.TimeZone = java.util.TimeZone.getDefault()
+    ): ObjectDetail {
         val aa = if (hasLocation) obj.altAz(timeMs, latDeg, lonDeg) else null
-        val posLine = if (aa != null) {
+        val posText = if (aa != null) {
             if (aa.altitudeDeg > -0.5) "지평선 위 · ${Astronomy.compassName(aa.azimuthDeg)}쪽 고도 ${Astronomy.formatAltitude(aa.altitudeDeg)} (방위 ${String.format(Locale.US, "%.0f°", aa.azimuthDeg)})"
             else "지평선 아래 (고도 ${Astronomy.formatAltitude(aa.altitudeDeg)}) · 지금은 보이지 않음"
         } else "위치 확인 중"
+        // v1.15: 위치를 알면 앞으로 24시간의 뜨는 시각·남중·지는 시각을 한 줄 덧붙입니다(태양은 HUD의 일출·일몰로 충분).
+        val visLine = if (hasLocation && aa != null && obj.kind != SkyKind.SUN) {
+            val info = ObjectVisibility.compute(obj, timeMs, latDeg, lonDeg)
+            VisibilityFormat.line(info, tz)
+        } else ""
+        val posLine = if (visLine.isNotBlank()) posText + "\n" + visLine else posText
         return when (obj.kind) {
             SkyKind.CONSTELLATION -> {
                 val c = CelestialData.constellation(obj.id)

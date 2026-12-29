@@ -47,8 +47,11 @@ class V114SettingsPolishTest {
     fun versionIs114() {
         val gradle = source("build.gradle.kts")
         assertTrue("app/build.gradle.kts 를 찾지 못했습니다", gradle.isNotEmpty())
-        assertTrue(gradle.contains("versionCode = 114"))
-        assertTrue(gradle.contains("versionName = \"1.14\""))
+        // v1.15에서 버전이 올라 "114 이상 + build.gradle 의 versionCode/versionName 일치"로 완화합니다.
+        val code = Regex("versionCode\\s*=\\s*(\\d+)").find(gradle)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+        val name = Regex("versionName\\s*=\\s*\"([^\"]+)\"").find(gradle)?.groupValues?.get(1) ?: ""
+        assertTrue("versionCode 는 114 이상이어야 합니다", code >= 114)
+        assertEquals("versionCode 와 versionName 이 일치해야 합니다", "1." + (code - 100), name)
     }
 
     // ------------------------------------------------------------ 설정 화면·야간 마감

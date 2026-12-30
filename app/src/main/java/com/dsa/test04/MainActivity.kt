@@ -111,6 +111,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var detailMeta: TextView
     private lateinit var detailBody: TextView
     private lateinit var detailGuideBtn: Button
+    /** v1.16: 상세 시트에 마지막으로 그린 내용(공유 버튼이 그대로 내보냄). */
+    private var detailData: ObjectDetail? = null
     private lateinit var detailClearBtn: Button
 
     private lateinit var timePanel: LinearLayout
@@ -1127,7 +1129,7 @@ class MainActivity : AppCompatActivity() {
         }
         findViewById<View>(R.id.captureBtn)?.setBackgroundResource(primary)
         for (id in intArrayOf(
-            R.id.timeBadge, R.id.settingsChip, R.id.detailCloseBtn, R.id.detailGuideBtn, R.id.detailClearBtn,
+            R.id.timeBadge, R.id.settingsChip, R.id.detailCloseBtn, R.id.detailGuideBtn, R.id.detailShareBtn, R.id.detailClearBtn,
             R.id.presetNow, R.id.presetNight, R.id.presetMidnight, R.id.presetDawn,
             R.id.presetTomorrow, R.id.presetWeek, R.id.pickDateBtn,
             R.id.fLinesBtn, R.id.fLabelsBtn, R.id.fStarNamesBtn, R.id.fPlanetsBtn, R.id.fMoonBtn,
@@ -1390,11 +1392,26 @@ class MainActivity : AppCompatActivity() {
             overlay.invalidate()
             Toast.makeText(this, "찾아가기 안내를 껐습니다.", Toast.LENGTH_SHORT).show()
         }
+        // v1.16: 지금 보고 있는 천체의 상세 내용을 텍스트로 공유합니다.
+        findViewById<Button>(R.id.detailShareBtn).setOnClickListener { shareDetail() }
+    }
+
+    /** v1.16: 상세 시트의 제목·메타·설명을 한 편의 글로 만들어 시스템 공유 시트로 보냅니다. */
+    private fun shareDetail() {
+        val d = detailData ?: return
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, d.title)
+            putExtra(Intent.EXTRA_TEXT, ObjectShare.format(d, overlay.simTimeMs))
+        }
+        runCatching { startActivity(Intent.createChooser(send, "천체 정보 공유")) }
+            .onFailure { Toast.makeText(this, "공유 창을 열 수 없습니다", Toast.LENGTH_SHORT).show() }
     }
 
     private fun showDetail(obj: SkyObject) {
         detailObject = obj
         val d = DetailBuilder.build(obj, overlay.simTimeMs, lastLat, lastLon, overlay.hasLocation)
+        detailData = d
         detailTitle.text = d.title
         detailMeta.text = d.meta
         detailBody.text = d.body
@@ -1406,6 +1423,7 @@ class MainActivity : AppCompatActivity() {
         val obj = detailObject ?: return
         if (detailCard.visibility != View.VISIBLE) return
         val d = DetailBuilder.build(obj, overlay.simTimeMs, lastLat, lastLon, overlay.hasLocation)
+        detailData = d
         detailMeta.text = d.meta
         detailBody.text = d.body
     }

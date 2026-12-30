@@ -167,8 +167,11 @@ class V115VisibilityTest {
     @Test
     fun versionIs115AndWiredInDetailBuilder() {
         val gradle = source("build.gradle.kts")
-        assertTrue(gradle.contains("versionCode = 115"))
-        assertTrue(gradle.contains("versionName = \"1.15\""))
+        // v1.16에서 버전이 올라 "115 이상 + build.gradle 의 versionCode/versionName 일치"로 완화합니다.
+        val code = Regex("versionCode\\s*=\\s*(\\d+)").find(gradle)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+        val name = Regex("versionName\\s*=\\s*\"([^\"]+)\"").find(gradle)?.groupValues?.get(1) ?: ""
+        assertTrue("versionCode 는 115 이상이어야 합니다", code >= 115)
+        assertEquals("versionCode 와 versionName 이 일치해야 합니다", "1." + (code - 100), name)
         val sky = source("src/main/java/com/dsa/test04/SkyObject.kt")
         assertTrue(sky.contains("ObjectVisibility.compute(obj, timeMs, latDeg, lonDeg)"))
         assertTrue(sky.contains("VisibilityFormat.line(info, tz)"))

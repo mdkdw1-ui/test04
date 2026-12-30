@@ -426,6 +426,23 @@
                     android:textSize="13sp" />
 
                 <Button
+                    android:id="@+id/detailShareBtn"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:background="@drawable/bg_chip"
+                    android:minWidth="0dp"
+                    android:minHeight="0dp"
+                    android:paddingStart="14dp"
+                    android:paddingTop="7dp"
+                    android:paddingEnd="14dp"
+                    android:paddingBottom="7dp"
+                    android:text="📤 공유"
+                    android:textAllCaps="false"
+                    android:textColor="#9FC2F5"
+                    android:textSize="13sp" />
+
+                <Button
                     android:id="@+id/detailClearBtn"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
